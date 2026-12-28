@@ -12,6 +12,36 @@ One adapter interface covers multiple slicers. Slicing is always local and never
 
 **Install policy**: use whatever is already installed. Ask the user before installing anything. Only if **no** slicer exists and the user has no preference, suggest/install **OrcaSlicer** (`setup.py --install-orcaslicer`, after confirmation).
 
+## How detection and selection work (incl. Linux)
+
+Detection checks, in order, per backend:
+1. platform app bundles (macOS `/Applications/*.app`; app resources include JSON profiles),
+2. Linux standard binary locations (`/usr/bin`, `/usr/local/bin`, `/opt/...`),
+3. AppImage files in `~/Applications`, `~/bin`, `~/.local/bin`, `/opt`, `/usr/local/bin` matching slicer names (must be executable: `chmod +x`),
+4. `PATH` names (`orca-slicer`, `OrcaSlicer`, `prusa-slicer`, `bambu-studio`, …),
+5. Flatpak apps (`flatpak list --app --columns=application`): any app id containing `orcaslicer`, `prusaslicer`/`slic3r`, or `bambustudio` is run via `flatpak run <app-id>` (stored as `slicer.command_prefix` in config; profile roots also check `~/.var/app/<id>/config/...`).
+
+Detection preference order when no backend is configured is **Bambu Studio → OrcaSlicer → PrusaSlicer**, so a Linux machine with PrusaSlicer from a package (in `PATH`) and OrcaSlicer as a Flatpak/AppImage now auto-selects **OrcaSlicer**.
+
+Selection precedence in `verify` / `slice`:
+- `brief.slicer` explicit (`bambu-studio`, `orcaslicer`, `prusaslicer`) or `--slicer` flag → **explicit**
+- else `config.slicer.backend` if set → **config** (this is written by `setup configure`)
+- else first detected backend → **auto-detected**
+
+The verify report records `slice.backend` and `slice.backend_source` (`explicit` / `config` / `auto-detected`) and `slice_attempt.backend_source`. `3dps setup detect` prints detected slicers, the configured backend, the detected preference and a note when they differ.
+
+**If verify used PrusaSlicer but you expected OrcaSlicer**:
+```bash
+3dps setup detect --json    # check slicers, configured_slicer, detected_preference, backend_selection
+# switch configured backend (existing presets are re-selected for the new backend):
+3dps setup configure --backend orcaslicer --printer "<printer model>" --material <material>
+# or reset to auto-detected preference:
+3dps setup configure --backend auto --printer "<printer model>" --material <material>
+# one-off override without changing config:
+3dps verify part.stl --slicer orcaslicer
+```
+Possible causes: config still pins `prusaslicer` from an earlier setup (`backend_source: config`), OrcaSlicer AppImage not executable or outside the searched dirs, or an older version that did not detect Flatpak/AppImage OrcaSlicer.
+
 ## How slicing runs (Bambu Studio / OrcaSlicer family)
 
 For a verify run the engine writes a temporary work dir containing fully resolved `machine.json`, `process.json`, `filament.json` and invokes:

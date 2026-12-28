@@ -49,7 +49,7 @@ Check environment any time:
 <venv>/bin/3dps setup detect --json
 ```
 
-This reports installed slicers, their paths/versions, preset profile roots, and whether user config exists. Never assume a printer from the repo — only from this detection + the user's answers.
+This reports installed slicers (including Linux AppImage/Flatpak installs), their executable/launch paths, versions, preset profile roots, `configured_slicer`, `detected_preference` and `backend_selection`. Never assume a printer from the repo — only from this detection + the user's answers. If the configured backend differs from the detected preference (for example config still pins PrusaSlicer after OrcaSlicer was installed), the output says so; reconfigure with `--backend orcaslicer` or `--backend auto` (or pass `--slicer` for a one-off verify).
 
 ### 3. Configure printer & presets (ask the user)
 

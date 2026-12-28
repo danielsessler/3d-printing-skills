@@ -781,6 +781,7 @@ def evaluate(
                 job_time_min = round(float(measured_time) * quantity + (coupon_time_min if coupon_requested else 0.0), 2)
         slice_summary = {
             "backend": slice_result.get("backend"),
+            "backend_source": slice_result.get("backend_source"),
             "failed": slice_failed,
             "error": slice_result.get("error"),
             "warnings": slice_warnings,

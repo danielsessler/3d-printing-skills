@@ -81,6 +81,7 @@ def detect_environment() -> dict[str, Any]:
     detected = detect_slicers()
     cfg = pths.load_config()
     configured = cfg.get("slicer", {}).get("backend")
+    preferred = detected[0]["backend"] if detected else None
     return {
         "platform": sys.platform,
         "python": sys.executable,
@@ -91,7 +92,9 @@ def detect_environment() -> dict[str, Any]:
         "slicers": detected,
         "configured_slicer": configured,
         "configured_printer": cfg.get("printer", {}),
-        "suggested_default": ("orcaslicer" if not detected else detected[0]["backend"]),
+        "detected_preference": preferred,
+        "backend_selection": "config" if configured else ("auto-detected" if preferred else None),
+        "suggested_default": ("orcaslicer" if not detected else preferred),
     }
 
 
@@ -220,6 +223,7 @@ def configure(
         "profile_roots": roots,
         "presets": presets,
         "filaments": filaments_map,
+        "command_prefix": list(info.get("command_prefix") or []),
     }
     if backend_norm in {"bambu-studio", "orcaslicer"}:
         chosen_bed = bed_type or cfg.get("slicer", {}).get("bed_type") or DEFAULT_BED_TYPE
@@ -240,6 +244,7 @@ def configure(
         "config_path": str(pths.config_path()),
         "backend": backend_norm,
         "path": info["path"],
+        "launch": info.get("launch", info["path"]),
         "version": info.get("version"),
         "presets": presets,
         "filaments": filaments_map,

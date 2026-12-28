@@ -71,6 +71,7 @@ def default_config() -> dict[str, Any]:
             "presets": {},
             "filaments": {},
             "bed_type": None,
+            "command_prefix": [],
         },
         "materials_available": [],
         "calibration": {

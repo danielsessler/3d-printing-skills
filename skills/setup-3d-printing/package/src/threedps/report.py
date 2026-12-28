@@ -133,8 +133,9 @@ def render_markdown(report: dict[str, Any]) -> str:
         sl = report["slice"]
         lines.append("## Slice result")
         lines.append("")
+        source = f" (source: {sl.get('backend_source')})" if sl.get("backend_source") else ""
         lines.append(
-            f"- Backend: `{sl.get('backend')}` · failed={_fmt(sl.get('failed'))} · warnings={len(sl.get('warnings') or [])}"
+            f"- Backend: `{sl.get('backend')}`{source} · failed={_fmt(sl.get('failed'))} · warnings={len(sl.get('warnings') or [])}"
         )
         if sl.get("error"):
             lines.append(f"- Error: {sl.get('error')}")

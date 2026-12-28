@@ -69,7 +69,17 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                         print(f"    profile roots: {len(s.get('profile_roots', []))} found")
                 else:
                     print("No supported slicer installed. Suggested if the user has no preference: orcaslicer.")
-                print(f"Configured: {data['configured_slicer'] or 'not yet'}")
+                print(f"Configured: {data['configured_slicer'] or 'not yet'} (selection: {data.get('backend_selection')})")
+                if (
+                    data.get("configured_slicer")
+                    and data.get("detected_preference")
+                    and data["configured_slicer"] != data["detected_preference"]
+                ):
+                    print(
+                        f"Note: configured backend {data['configured_slicer']!r} differs from preferred detected "
+                        f"{data['detected_preference']!r}. Use `3dps setup configure --backend "
+                        f"{data['detected_preference']}` (or --backend auto) to switch."
+                    )
                 print(f"Printer: {data['configured_printer']}")
             return 0
         if args.setup_action == "configure":
