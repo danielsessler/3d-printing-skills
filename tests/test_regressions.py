@@ -428,7 +428,7 @@ def test_cli_errors_exit_2_without_side_effects(fixtures, tmp_path, capsys):
     missing = tmp_path / "nope.stl"
     rc2 = main(["verify", str(missing)])
     assert rc2 == 2
-    assert not (tmp_path / "nope.verify").exists()
+    assert not (tmp_path / "3dps-output").exists()
     capsys.readouterr()
     f = tmp_path / "afile"
     f.write_text("x")

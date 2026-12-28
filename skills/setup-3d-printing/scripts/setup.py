@@ -174,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     print("\nNext step: configure the workshop for the user's printer/slicer, e.g.")
     print(f"  {doctor_bin} setup presets --backend <backend> --kind machine")
     print(f"  {doctor_bin} setup configure --backend <backend> --printer '<printer model>' --material pla")
+    print("Then ask the user how improvements should be applied and save the answer:")
+    print(f"  {doctor_bin} setup preferences --improvements <ask|auto>")
     print(f"Config dir: {config_dir}")
     return 0 if proc.returncode == 0 else 1
 

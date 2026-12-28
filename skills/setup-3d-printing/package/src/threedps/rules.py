@@ -207,6 +207,7 @@ def estimate_material(
         "coupon_g": round(float(coupon_g) if coupon_requested else 0.0, 2),
         "per_unit_g": round(total_one, 2),
         "total_g": round(total_g, 2),
+        "per_unit_time_min": round(time_one_min, 1),
         "time_min": round(total_time_min, 1),
         "volumes_mm3": {
             "part": round(part_vol, 1),
@@ -221,6 +222,7 @@ def _savings_tips(
     preset: dict[str, Any],
     brief: dict[str, Any],
     estimate: dict[str, Any],
+    wall_saving: dict[str, Any] | None = None,
 ) -> list[str]:
     tips: list[str] = []
     density = estimate["density_g_cm3"]
@@ -242,10 +244,9 @@ def _savings_tips(
                 )
                 break
     prefs = preset.get("material_preferences") or []
-    perims = estimate["settings_used"]["perimeters"]
-    if brief.get("efficiency_priority") in {"material", "time"} and perims > preset.get("min_perimeters", 2):
+    if wall_saving:
         tips.append(
-            f"Walls use {perims} perimeters (minimum for this use case is {preset.get('min_perimeters')}); reducing to the minimum would save material but reduce durability."
+            f"Walls use {wall_saving['from_perimeters']} perimeters (minimum for this use case is {wall_saving['to_perimeters']}); reducing to the minimum would save ~{wall_saving['saves_g']:.1f} g per copy but reduce durability."
         )
     # Never suggest lowering infill below the use-case floor: infill_pct in the
     # preset is already the strength floor; only higher values could be reduced.
@@ -735,6 +736,15 @@ def evaluate(
         coupon_g=coupon_g,
         coupon_time_min=coupon_time_min,
     )
+    wall_saving: dict[str, Any] | None = None
+    min_perimeters = int(preset.get("min_perimeters", 1))
+    if perimeters > min_perimeters and metrics.get("watertight"):
+        thinner = estimate_material(
+            metrics, material_key, nozzle_mm=nozzle, perimeters=min_perimeters, infill_pct=infill_pct
+        )
+        saves_g = round(estimate["part_g"] - thinner["part_g"], 2)
+        if saves_g >= 0.2:
+            wall_saving = {"from_perimeters": perimeters, "to_perimeters": min_perimeters, "saves_g": saves_g}
     price_per_g = brief.get("material_cost_per_g")
     if price_per_g is None:
         cfg_defaults = config.get("defaults") if isinstance(config.get("defaults"), dict) else {}
@@ -751,7 +761,8 @@ def evaluate(
             if coupon_requested
             else {"requested": False}
         ),
-        "savings_tips": _savings_tips(metrics, preset, brief, estimate),
+        "savings_tips": _savings_tips(metrics, preset, brief, estimate, wall_saving),
+        "wall_saving": wall_saving,
         "budget": {
             "max_material_g": brief.get("max_material_g"),
             "max_time_min": brief.get("max_time_min"),
@@ -988,8 +999,6 @@ def evaluate(
         coupon_reasons.append("No physical calibration or slice measurements exist for this material/use case yet.")
     if brief.get("clearances") and not calibration.get("clearance_mm"):
         coupon_reasons.append("Clearances are declared but printer calibration is unknown.")
-    if not coupon_reasons and slice_result is None:
-        coupon_reasons.append("Not required, but a slice (or small coupon) is the only way to raise confidence from static PASS to READY.")
 
     return {
         "verdict": verdict,

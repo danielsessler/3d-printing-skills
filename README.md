@@ -7,8 +7,8 @@ Agent skills for **creating new printable STL files** and **verifying whether a 
 | Skill | What it does |
 | --- | --- |
 | [`setup-3d-printing`](skills/setup-3d-printing/SKILL.md) | Bootstraps the shared Python env, detects installed slicers (**Bambu Studio, OrcaSlicer, PrusaSlicer**) and real machine/process/filament presets, writes user-level config. Asks before any system install; never hardcodes hardware. |
-| [`make-stl`](skills/make-stl/SKILL.md) | Intake → `print-brief.json` → parametric `build123d` source (`part.py`) → print-oriented STL seated at Z=0 → material-saving pass → verification before handoff; also edits existing scripts/STLs. |
-| [`verify-print`](skills/verify-print/SKILL.md) | Standalone checks on STL/3MF/OBJ/PLY/STEP: mesh/bed/overhang/thin-wall/fits/use-case/material/safety, material-saving report, previews, optional headless slicing for a **READY (sliced)** verdict. |
+| [`make-stl`](skills/make-stl/SKILL.md) | Intake → `brief.json` → parametric `build123d` source (`part.py`) → print-oriented STL seated at Z=0 → material-saving pass → verification before handoff; also edits existing scripts/STLs. |
+| [`verify-print`](skills/verify-print/SKILL.md) | Standalone checks on STL/3MF/OBJ/PLY/STEP: mesh/bed/overhang/thin-wall/fits/use-case/material/safety, what improved since the last run, what can still be improved (including splitting a part), optional headless slicing for a **READY (sliced)** verdict. |
 
 Shared engine: one Python package (`threedps`, console command `3dps`) bundled in the setup skill and installed into a user-level venv — so the skills stay portable and work from any project.
 
@@ -36,6 +36,8 @@ It creates `~/.local/share/3d-printing-skills/venv` (Python 3.12 via `uv`; `prin
 <venv>/bin/3dps setup configure --backend <backend> --printer "<printer model>" --nozzle 0.4 --material pla --bed-type "Textured PEI Plate"
 ```
 
+Setup also asks how improvements should be applied: `ask` lets you pick each change, `auto` lets the agent apply safe geometry fixes. Change it any time with `3dps setup preferences --improvements ask|auto`.
+
 Ask before installing a slicer. Use an already-installed one; only install OrcaSlicer if none exists and the user has no preference.
 
 ## Usage
@@ -54,8 +56,11 @@ Ask before installing a slicer. Use an already-installed one; only install OrcaS
 3dps verify part.stl --no-slice
 ```
 
-Verification writes `<file-dir>/<stem>.verify/` (or `--out DIR`):
-`verify-report.json`, `verify-report.md`, `preview.svg`; when sliced also `ready.3mf`, `plate_1.gcode`/`ready.gcode`, `result.json`.
+Each run prints a short summary: verdict, material and time saved since the last and first run, and what can still be improved. When a test cut shows that separate pieces need clearly less support, it suggests splitting the part to screw or glue together.
+
+It also points out thick areas where a cavity would really save plastic, after counting the extra walls. The agent reviews each feature against the brief and asks about any that seem to serve no purpose.
+
+Generated files stay in `<file-dir>/3dps-output/<stem>/`, which ignores itself in git: one `report.json` and one before/after picture (`changes.jpg` and `.svg`), overwritten each run, plus `ready.3mf` and G-code when sliced (`--preview` adds an SVG). `brief.json`, `part.py` and `part.stl` are your sources and are not ignored. A custom `--out DIR` is not ignored either.
 
 **Verdicts / exit codes**: `READY (sliced)` or `PASS (static)` → 0; `CAUTION — TEST FIRST` → 1; `FAIL` → 2.
 
@@ -80,7 +85,7 @@ Both skills run a material-saving pass: avoid supports by geometry, shell+infill
 ### Calibration
 
 ```bash
-3dps coupon --out print-jobs/cable-clip/coupon.stl     # clearance holes, wall tabs, bridge, overhang fins
+3dps coupon     # writes 3dps-output/coupon.stl: clearance holes, wall tabs, bridge, overhang fins
 3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "PETG, 0.4 nozzle"
 3dps calibrate show
 ```

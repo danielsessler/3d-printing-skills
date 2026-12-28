@@ -171,7 +171,7 @@ def test_configure_and_headless_slice_integration(json_slicer, fixtures, tmp_pat
     from threedps.verify import verify_model
 
     brief = normalize_brief({"use_case": "household", "material": "pla"})
-    report = verify_model(fixtures["cube"], brief, cfg, out_dir=tmp_path / "sliced")
+    report = verify_model(fixtures["cube"], brief, cfg, out_dir=tmp_path / "sliced", preview=True)
     assert report["slice_attempt"]["available"] is True
     assert report["slice"] is not None
     assert report["slice"]["failed"] is False

@@ -22,7 +22,7 @@ Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/
 
 ## 1. Brief (use case first!)
 
-If a `brief.json` beside the model or in `<file-dir>/<stem>.verify/` exists, **verify that it is the current brief for this part** before reusing it (the CLI discovers and uses it automatically when `--brief` is omitted; it never overwrites an existing saved brief). If flags like `--use-case/--material/--printer` override a saved brief, report the effective values; the saved file is left untouched. Otherwise create a brief with defaults and explicit assumptions, asking the user **at most 3 blocking questions** (with recommended answers):
+If a `brief.json` beside the model or in `<file-dir>/3dps-output/<stem>/` exists, **verify that it is the current brief for this part** before reusing it (the CLI discovers and uses it automatically when `--brief` is omitted; it never overwrites an existing saved brief). If flags like `--use-case/--material/--printer` override a saved brief, report the effective values; the saved file is left untouched. Otherwise create a brief with defaults and explicit assumptions, asking the user **at most 3 blocking questions** (with recommended answers):
 
 - Use case: `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy rules), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. (Aliases accepted.)
 - Environment / max temperature; load type and direction (`xy`/`z`).
@@ -36,10 +36,12 @@ Don't assume a joint's purpose or a material's fitness silently. Strings like `"
 <venv>/bin/3dps verify <file> [--brief brief.json] [--out DIR] [--slicer <backend>]
 ```
 
-Useful flags: `--no-slice` (static only), `--no-preview`, `--use-case`, `--material`, `--printer`, `--json`, `--timeout`.
+Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`), `--use-case`, `--material`, `--printer`, `--json`, `--timeout`.
 
-- Default output: `<file-dir>/<stem>.verify/` with `verify-report.json`, `verify-report.md`, `preview.svg`, and — when sliced — `ready.3mf`, `plate_1.gcode`/`ready.gcode`, `result.json` (input never modified). Re-running verify removes stale generated slice artifacts first and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
-- **Exit codes**: `0` READY/PASS, `1` CAUTION, `2` FAIL (or unreadable input). Use them for gating. **Always read the newly written report/JSON even when exit code is 1 or 2** — the verdict and fixes are in the findings; a traceback-free exit 2 from bad input/brief creates no report.
+- The terminal summary is the report: verdict, material, what changed since the last and first run, and what can be improved. Relay it in chat. **Do not write extra report, summary or notes files.**
+- Everything generated goes to `<file-dir>/3dps-output/<stem>/`, which ignores itself in git: one `report.json` and one picture `changes.jpg`/`.svg` (both overwritten each run), a small `history.npz` behind the picture, and, when sliced, `ready.3mf` + G-code. Avoid `--out`; a custom folder is not git-ignored. The input is never modified. If older `*.verify/` folders are present, tell the user they can be deleted, but do not delete them unasked.
+- Re-running verify removes stale generated slice artifacts first and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
+- **Exit codes**: `0` READY/PASS, `1` CAUTION, `2` FAIL (or unreadable input). Use them for gating. **Read the summary even when the exit code is 1 or 2**; open `report.json` only for detail such as problem coordinates; a traceback-free exit 2 from bad input/brief creates no report.
 - `--json` prints the full report object (brief, verdict, findings, metrics, lint, slice, material report, coupon, calibration). `slice` includes `profiles_used`, `effective_settings` read back from G-code, requested settings, bed type and whole-job totals.
 - Less common input formats (STEP, 3MF with units, OBJ with UV seams, PLY) are normalized to mm and sliced/linted from the exact measured geometry; inch 3MF is converted (not read as mm).
 
@@ -82,14 +84,16 @@ Never enable supports without the user's confirmation (`brief.supports_allowed =
 - **printlint** cross-check (MIT v0.7.0): independent evidence; extra findings are included, duplicates collapsed; a printlint execution error is reported (`LINT-ERR`) and caps at CAUTION rather than looking clean.
 - **Material-saving pass**: heuristic grams (part + supports + purge + coupon) and time, plus **sliced measured** per-copy grams/time and whole-job totals (`per-copy × quantity + coupon`); budgets checked against the **same job scope** (`max_material_g`, `max_time_min`, `max_cost` with `material_cost_per_g` or config `defaults.price_per_g`). Unmeasured budgets or missing price are warnings (CAUTION), never silent passes. Savings tips never go below the use-case floors (e.g. no lowering infill below the preset floor). Present trade-offs, never silently weaken the part.
 
-Pictures (`preview.svg`, red overhang faces, orange problem spots) confirm the numbers; **numbers decide** — never conclude "looks fine" from an image.
+**Show the user `changes.jpg`** after a run that changed the part or suggests a split: inline if your interface can display images, otherwise give the path. It shows the first and latest versions side by side at one scale, from above and below: blue = changed since the previous step, red = steep overhang, plus the suggested split pieces as printed. Look at it yourself too: a misplaced feature is obvious there. `--no-renders` skips it.
+
+Pictures (`changes.jpg`; `--preview` also writes `preview.svg`, red overhang faces, orange problem spots) confirm the numbers; **numbers decide** — never conclude "looks fine" from an image.
 
 ## 4. Coupons and calibration
 
 If the report recommends a test coupon or declared fits/strength/heat are uncertain:
 
 ```bash
-<venv>/bin/3dps coupon --out <job-or-verify-dir>/coupon.stl
+<venv>/bin/3dps coupon   # writes ./3dps-output/coupon.stl
 ```
 
 Then after printing/measuring, record the result into user config so future reports improve:
@@ -102,14 +106,31 @@ Then after printing/measuring, record the result into user config so future repo
 
 Coupon material counts toward the budget trade-off; mention it. When slicing is available and `coupon_requested` is true, the generated coupon is sliced (no supports) so its measured grams/time join the job totals; otherwise a heuristic estimate of the actual coupon geometry is used. User calibration overrides defaults for clearance/overhang and flow (applied to slicer flow ratio); `shrinkage_pct` is recorded for reference only and `--material/--use-case` are history metadata today.
 
-## 5. Report to the user
+## 5. Apply or offer improvements
 
-Lead with the verdict. Then:
-1. Blocking errors first (with exact locations and fixes), then warnings/cautions, then notes.
-2. Key numbers: size, bed fit, overhangs mm², bridge spans, thinnest wall, body count, material name.
-3. Material/time: heuristic vs sliced (per copy + job total), supports cost, budget status and price basis, savings suggestions and what each trades off.
-4. Safety gate note if active (ceiling, not a pass).
-5. Artifact paths (reports, preview, sliced 3MF/G-code) and what remains unverified (strength, certification, fit if no coupon); mention preset identity/bed type/effective settings readback for sliced runs and any slice skipped due to preset mismatch.
-6. If verdict is not READY, say exactly what would raise it (fix geometry, remove supports/confirm them, fix preset mismatch and slice with the configured slicer, test coupon, add price per gram to verify cost).
+`Can be improved (mode: …)` lists every open issue and saving. The mode is the user's setup choice; anything they say in this conversation overrides it. If `doctor` shows `improvement_mode` as not chosen, ask once and save it with `3dps setup preferences --improvements ask|auto`.
+
+- **ask**: show the numbered list with expected savings, let the user pick, then apply only those.
+- **auto**: apply items tagged `auto` in the parametric source, re-export and re-verify, for at most 3 rounds. Stop earlier if a round brings no gain. Then present items tagged `ask user`.
+- Items tagged `ask user` need a decision in both modes: supports, material, fits, budgets, fewer walls, removing features, hollowing, splitting, and reorienting a loaded part.
+- With only a mesh and no source, propose the fixes; do not edit the mesh to pass checks.
+
+**Purpose review (every run).** The tool cannot know what a feature is for, so look for material without a job yourself. Go through the brief, the source if there is one, and `changes.jpg`, and name the purpose of each feature: carries load, locates or mates, fastens, gives clearance or access, stiffens, guides printing, or is wanted for looks. Typical candidates are leftover bosses or tabs, holes nothing uses, plates thicker than their load needs, oversized flanges, duplicate ribs, and solid corners far from any load.
+- List what has no evident purpose as "possibly unnecessary", with its location and a rough saving if you can work one out. Say it is your judgement, not a measurement.
+- Ask before removing anything, in both modes: the user may know a reason you cannot see. If they confirm a purpose, add it to `brief.assumptions` so it is not raised again.
+- Skip the list when everything has a clear job. Do not invent candidates.
+
+**Hollowing (`HOLLOW`)** appears when a cavity would use less plastic than the infill it replaces, after counting the extra walls. Give the location, the estimated saving and the cost: less stiffness, and possibly an open pocket that collects dirt. A thick part without this item is already cheap inside, so do not suggest hollowing it. Fasteners, inserts and load paths need solid material around them.
+
+**Splitting (`SPLIT`)** appears when a test cut showed that separate pieces need clearly less support, sag less, or fit the bed. Give the user the cut position, the before/after support area, any grams saved, and the cost: assembly and a visible seam. Ask whether to **screw** (strong, can be reopened) or **glue** (simple, permanent). After approval, `make-stl` builds the pieces; verify each one and add up their grams to compare with the original.
+
+## 6. Report to the user
+
+Keep it short, in chat:
+1. Verdict, and the previous verdict if it changed.
+2. **What improved**: grams, percent and time saved since the last and first run, and which issues went away. Use the tool's numbers and say whether they are sliced or estimated. If material went up, say so and why. If settings changed too, do not credit the whole difference to the design.
+3. **What can still be improved**: fixes first, then savings with their trade-off, including possibly unnecessary features and hollowing.
+4. Safety gate if active, what stays unverified (strength, fit), and what would raise the verdict.
+5. The file to print. Mention other paths, presets or raw measurements only when they matter to a decision or the user asks.
 
 See `references/verification-guide.md` and `references/materials-and-use-cases.md` for thresholds, limits and material data.

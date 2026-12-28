@@ -69,7 +69,7 @@ No GUI, no network, no printer connection. A fresh `--datadir` keeps the user's 
 
 | File | Used for |
 | --- | --- |
-| `result.json` | `return_code`, `error_string`, per-plate `warning_message`, layer/settings metadata |
+| `result.json` | `return_code`, `error_string`, per-plate `warning_message`, layer/settings metadata; parsed, then discarded |
 | `plate_1.gcode` (or `ready.gcode`) | header comments: `total filament length [mm]`, `total filament weight [g]`, `model printing time`, `total layer number`; if filament density was missing the engine computes grams from length × π(1.75/2)² × density/1000 |
 | `ready.3mf` | slicer-ready project artifact |
 

@@ -47,9 +47,32 @@ A safety gate always prevents READY and adds a `gate` finding. Unreadable files 
 - Sliced totals: report keeps per-copy grams/time (`total_g`, `time_min`) and adds `per_copy_*`, `job_total_g`, `job_time_min` = per-copy × quantity + coupon. Budgets are always checked on whole-job totals: sliced over → error; heuristic over → warning; sliced missing grams/time → warning, never treated as within budget. Cost requires `material_cost_per_g` (brief) or config `defaults.price_per_g`; without a price `BUD-003` warning caps at CAUTION.
 - Savings tips are generated from actual facts and stay at/above floors: support cost and an orientation candidate that reduces overhang, walls above minimum when priority is material/time, material mismatch. Infill is never suggested below the preset floor.
 
+## Changes between runs
+
+- `report.json` keeps a snapshot of the last run and of the first run with a valid solid. Each verify compares against both, **per copy**, so changing the quantity is not a saving.
+- Sliced grams are compared only with sliced, estimated only with estimated. Open meshes have no usable volume and are never counted.
+- Changed settings (material, layer height, walls, …) are listed beside the difference. An issue that is "no longer reported" may be gone because the brief changed, not the geometry.
+- Deleting `3dps-output/` or moving the model starts the history again.
+
+- `changes.jpg`/`.svg` show up to five steps: the first version and the latest four. A step is added when the shape or its estimated weight changes; checking the same version again only refreshes its numbers. The SVG holds the same images with sharp text.
+- Blue marks triangles whose centre is not on the previous version's surface, after lining both versions up. Small changes inside one large flat face, such as a filled hole, may stay grey, and a rotated part turns mostly blue. Red also includes short bridges that need no support. Parts above 30,000 triangles after simplification are not drawn.
+
+## Hollowing suggestion
+
+- Fills the solid with a voxel grid (about 90 cells on the longest side, at least 0.5 mm) and finds regions deeper than the printed wall plus one cell.
+- Net saving = infill removed − new walls around the cavity. Reported only from 0.5 g and 5% of the part. It is an estimate for a cavity that follows the shape; a simple pocket saves somewhat less.
+- Parts with a sealed cavity are skipped. Strength, screws and access are not evaluated, so it always needs the user.
+- Features without a purpose are not detected by the tool; the agent reviews them against the brief.
+
+## Split suggestion
+
+- Runs when a valid solid has at least 20 mm² of unsupported overhang or over-long bridges, or does not fit the bed. Skipped above 100,000 triangles.
+- Cuts the mesh at the largest flat levels and the middle of each axis, then finds the best orientation of every piece. Suggested only if one cut gives 2–4 pieces, a joint of at least 25 mm², and at most half the problem area of the best single-piece orientation.
+- Only one flat, axis-aligned cut is tested. Joint strength, looks and tool access are not. The grams saved are estimated support material only, without pins, screws or glue.
+
 ## Limits — be honest
 
 - Geometry checks are heuristics, not simulations. No FEA, no fatigue, no thermal/chemical testing, no certified food/child/medical/electrical safety.
 - Bridge classification uses face adjacency and opposing supporting walls; actual bridge tolerance depends on material/cooling/geometry. Thin-wall sampling can miss local thin spots; orientation search is axis-aligned only. Calibration `shrinkage_pct` is recorded but not auto-applied; flow multiplier is applied to the slicer flow ratio.
 - Static PASS never proves fit or strength. READY adds a real slice with local presets, but still no physical proof. A test coupon / physical load test may be required.
-- Preview SVG is a lightweight orthographic aid with overhang faces highlighted red and problem spots orange; never judge printability from the picture alone.
+- Preview SVG (`--preview`) is a lightweight orthographic aid with overhang faces highlighted red and problem spots orange; never judge printability from the picture alone.

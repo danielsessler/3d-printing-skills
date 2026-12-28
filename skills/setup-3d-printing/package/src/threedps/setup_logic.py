@@ -261,6 +261,15 @@ def configure(
     return result
 
 
+def preferences(*, improvements: str | None = None) -> dict[str, Any]:
+    """Show, and optionally save, agent behaviour preferences. Works without a slicer."""
+    cfg = pths.load_config()
+    if improvements is not None:
+        cfg["defaults"]["improvement_mode"] = improvements
+        pths.save_config(cfg)
+    return {"improvement_mode": pths.improvement_mode(cfg), "config_path": str(pths.config_path())}
+
+
 def doctor() -> dict[str, Any]:
     """Report environment health: shared venv, dependencies, config, slicers."""
     checks: list[dict[str, Any]] = []
@@ -322,6 +331,15 @@ def doctor() -> dict[str, Any]:
                 "printer": cfg.get("printer"),
             },
             "fix": "Run `3dps setup configure --printer '<model>' --material pla` and confirm the selected presets with the user.",
+        }
+    )
+    mode = pths.improvement_mode(cfg)
+    checks.append(
+        {
+            "name": "improvement_mode",
+            "ok": mode is not None,
+            "detail": mode or "not chosen yet (treated as ask)",
+            "fix": "Ask the user, then run `3dps setup preferences --improvements ask|auto`.",
         }
     )
     by_name = {c["name"]: c for c in checks}

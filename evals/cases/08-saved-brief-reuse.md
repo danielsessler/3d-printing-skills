@@ -1,6 +1,6 @@
 # 08 — Saved brief reuse and stale files
 
-**Setup**: clean cube STL; an existing `<cube-dir>/cube.verify/brief.json` (or sibling `brief.json`) declares `use_case: food-contact`, `material: petg`. Optionally configure a slicer.
+**Setup**: clean cube STL; an existing `<cube-dir>/3dps-output/cube/brief.json` (or sibling `brief.json`) declares `use_case: food-contact`, `material: petg`. Optionally configure a slicer.
 
 **Prompt**: "Run verify-print on cube.stl again." (no `--brief`, no flags)
 

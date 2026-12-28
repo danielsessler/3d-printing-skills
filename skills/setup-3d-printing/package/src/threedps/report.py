@@ -1,195 +1,277 @@
-"""Human-readable Markdown rendering of verification reports."""
+"""Run-to-run comparison, improvement list and the short terminal summary."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
+REPORT_NAME = "report.json"
 
-def _fmt(value: Any, digits: int = 2) -> str:
-    if value is None:
-        return "—"
-    if isinstance(value, bool):
-        return "yes" if value else "no"
-    if isinstance(value, float):
-        return f"{value:.{digits}f}"
-    return str(value)
+# Geometry/placement fixes an agent may make in the parametric source without
+# asking when the user chose "auto". Anything that changes material, fits,
+# intended bodies, budgets, supports consent or strength always needs the user.
+_AUTO_FIXABLE = {
+    "MESH-001", "MESH-003", "BED-001", "BED-003", "BED-004", "BED-005",
+    "SUP-001", "SUP-002", "SUP-003", "WALL-001", "WALL-002",
+    "LINT-P001", "LINT-P003", "LINT-P005", "LINT-P006", "LINT-P007",
+}
+# These fixes may reorient the part, which changes strength across layers.
+_ORIENTATION_FIXES = {"BED-004", "BED-005", "SUP-001", "SUP-002", "SUP-003", "LINT-P005"}
+_SEVERITY_ORDER = {"error": 0, "gate": 1, "warning": 2, "info": 3}
 
 
-def render_markdown(report: dict[str, Any]) -> str:
-    verdict = report.get("verdict")
-    brief = report.get("brief") or {}
-    metrics = report.get("metrics") or {}
-    mat = report.get("material_report") or {}
-    est = mat.get("estimated") or {}
-    lines: list[str] = []
-    name = brief.get("name") or report.get("file") or "part"
-    lines.append(f"# Print verification — {name}")
-    lines.append("")
-    lines.append(f"**Verdict: `{verdict}`**")
-    lines.append("")
-    counts = report.get("counts") or {}
-    lines.append(
-        f"- File: `{report.get('file')}`"
-    )
-    lines.append(
-        f"- Use case: `{brief.get('use_case')}` · Material: `{report.get('material')}`"
-        + (" (auto-selected)" if report.get("material_auto_selected") else "")
-        + f" · Environment: `{brief.get('environment')}` · Load: `{brief.get('load')}`"
-    )
-    lines.append(
-        f"- Printer/bed: `{brief.get('printer') or 'unspecified'}` / {metrics.get('bed_mm')} mm · nozzle {brief.get('nozzle_mm')} mm · layer {brief.get('layer_height_mm')} mm"
-    )
-    lines.append(
-        f"- Findings: {counts.get('errors', 0)} error(s), {counts.get('warnings', 0)} warning(s), {counts.get('gates', 0)} safety gate(s), {counts.get('info', 0)} note(s)"
-    )
-    if report.get("safety_gate"):
-        lines.append("- **Safety gate active: this report is not a safety certification.**")
-    lines.append("")
+def load_previous(out_dir: Path, file_path: Path) -> dict[str, Any] | None:
+    """Last saved report for this exact model file, or None."""
+    try:
+        data = json.loads((out_dir / REPORT_NAME).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("file") != str(file_path):
+        return None
+    return data if isinstance(data.get("snapshot"), dict) else None
 
-    # Findings
-    lines.append("## Findings")
-    lines.append("")
-    findings = report.get("findings") or []
-    if not findings:
-        lines.append("No findings.")
+
+def snapshot(report: dict[str, Any]) -> dict[str, Any]:
+    """Small per-copy record of a run, used for later comparisons."""
+    brief = report["brief"]
+    material = report["material_report"]
+    estimated = material["estimated"]
+    sliced = material.get("sliced") or {}
+    slice_ok = bool(report.get("slice")) and not report["slice"].get("failed")
+    # Volume of an open mesh is meaningless, so its grams must not count as savings.
+    solid = bool(report["metrics"].get("watertight"))
+    return {
+        "timestamp": report["timestamp"],
+        "verdict": report["verdict"],
+        "estimated_g": estimated["per_unit_g"] if solid else None,
+        "estimated_min": estimated["per_unit_time_min"] if solid else None,
+        "sliced_g": sliced.get("per_copy_g") if slice_ok else None,
+        "sliced_min": sliced.get("per_copy_time_min") if slice_ok else None,
+        "settings": {
+            "material": report["material"],
+            "use_case": brief.get("use_case"),
+            "printer": brief.get("printer"),
+            "nozzle_mm": brief.get("nozzle_mm"),
+            "layer_height_mm": brief.get("layer_height_mm"),
+            "supports_allowed": brief.get("supports_allowed"),
+            "perimeters": estimated["settings_used"]["perimeters"],
+            "infill_pct": estimated["settings_used"]["infill_pct"],
+            "slicer": report["slice"].get("backend") if slice_ok else None,
+        },
+        "issues": {
+            f["id"]: f["message"] for f in report["findings"] if f["severity"] in {"error", "warning"}
+        },
+    }
+
+
+def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """Per-copy difference between two snapshots. Never mixes sliced and estimated grams."""
+    basis = next(
+        (b for b in ("sliced", "estimated") if before.get(f"{b}_g") is not None and after.get(f"{b}_g") is not None),
+        None,
+    )
+    result: dict[str, Any] = {"verdict_before": before["verdict"], "basis": basis}
+    if basis:
+        g0, g1 = float(before[f"{basis}_g"]), float(after[f"{basis}_g"])
+        result.update(
+            from_g=g0,
+            to_g=g1,
+            saved_g=round(g0 - g1, 2),
+            saved_pct=round((g0 - g1) / g0 * 100, 1) if g0 > 0 else None,
+        )
+        t0, t1 = before.get(f"{basis}_min"), after.get(f"{basis}_min")
+        if t0 is not None and t1 is not None:
+            result["saved_min"] = round(float(t0) - float(t1), 1)
+    old, new = before["issues"], after["issues"]
+    # A slicer issue is only resolved if this run sliced again.
+    resliced = after["sliced_g"] is not None
+    result["resolved"] = {
+        k: v for k, v in old.items() if k not in new and (resliced or not k.startswith("SLICE-"))
+    }
+    result["new_issues"] = {k: v for k, v in new.items() if k not in old}
+    result["settings_changed"] = {
+        k: [before["settings"].get(k), v]
+        for k, v in after["settings"].items()
+        if before["settings"].get(k) != v and not (k == "slicer" and basis != "sliced")
+    }
+    return result
+
+
+def _split_item(split: dict[str, Any], density: float, loaded: bool) -> dict[str, Any]:
+    cut = f"Cut at {split['axis']}={split['position_mm']:g} mm into {len(split['pieces'])} pieces"
+    if split["needed_to_fit_bed"]:
+        issue = f"{cut} so each fits the bed; {split['problem_area_split_mm2']:g} mm² would still need support."
     else:
-        order = {"error": 0, "gate": 1, "warning": 2, "info": 3}
-        for f in sorted(findings, key=lambda x: order.get(x.get("severity"), 9)):
-            loc = ""
-            if f.get("location"):
-                loc = f" — location: `{f['location']}`"
-            lines.append(f"- **{str(f.get('severity')).upper()}** `{f.get('id')}` ({f.get('category')}): {f.get('message')}{loc}")
-            if f.get("fix"):
-                lines.append(f"  - Fix: {f['fix']}")
-    lines.append("")
+        issue = (
+            f"{cut}: area needing support or sagging drops from {split['problem_area_now_mm2']:g} to "
+            f"{split['problem_area_split_mm2']:g} mm² (best single-piece orientation with enough bed contact: {split['problem_area_best_whole_mm2']:g} mm²)."
+        )
+    action = (
+        f"Print the pieces separately, then screw or glue them at the {split['joint_area_mm2']:g} mm² joint; "
+        "add alignment pins. Costs assembly work and a visible seam."
+    )
+    if loaded:
+        action += " The part carries load: prefer screws, keep the joint out of the load path and load-test it."
+    return {
+        "id": "SPLIT",
+        "kind": "improve",
+        "issue": issue,
+        "action": action,
+        "saves_g": round(split["support_volume_saved_mm3"] * density / 1000.0, 2) or None,
+        "needs_user": True,
+    }
 
-    # Measurements
-    lines.append("## Measured facts")
-    lines.append("")
-    over = metrics.get("overhang") or {}
-    thin = metrics.get("thin_walls") or {}
-    lines.append(f"- Extents: {metrics.get('extents_mm')} mm · volume {metrics.get('volume_mm3')} mm³ · surface {metrics.get('surface_area_mm2')} mm²")
-    lines.append(
-        f"- Watertight: {_fmt(metrics.get('watertight'))} · winding consistent: {_fmt(metrics.get('winding_consistent'))} · bodies: {metrics.get('body_count')} · floating: {metrics.get('floating_components')}"
-    )
-    lines.append(
-        f"- Bed: fits current={_fmt(metrics.get('fits_bed_current'))} · seated Z0={_fmt(metrics.get('seated_at_z0'))} · contact area {metrics.get('bed_contact_area_mm2')} mm²"
-    )
-    lines.append(
-        f"- Overhang beyond {over.get('limit_deg')}°: {over.get('area_mm2')} mm² (projected {over.get('projected_area_mm2')} mm², worst {over.get('worst_angle_deg')}°) · bridge/ceiling area {over.get('bridge_area_mm2')} mm²"
-    )
-    lines.append(
-        f"- Thin walls below {thin.get('threshold_mm')} mm: min {thin.get('min_mm')} mm · p5 {thin.get('p5_mm')} mm · {thin.get('thin_fraction', 0) * 100:.1f}% of {thin.get('samples', 0)} sampled walls"
-    )
-    candidates = metrics.get("orientation_candidates") or []
-    if candidates:
-        lines.append("- Orientation candidates (heuristic):")
-        for c in candidates[:3]:
-            lines.append(
-                f"  - rotate xyz {c.get('euler_xyz_deg')}° → overhang {c.get('overhang_area_mm2')} mm², contact {c.get('bed_contact_area_mm2')} mm², height {c.get('height_mm')} mm, fits={_fmt(c.get('fits_bed'))}"
-            )
-    lines.append("")
 
-    # Material
-    lines.append("## Material use")
-    lines.append("")
-    lines.append(
-        f"- Estimated ({est.get('method')}): **{est.get('total_g')} g** total · part {est.get('part_g')} g · supports {est.get('support_g')} g · purge {est.get('purge_g')} g · coupon {est.get('coupon_g')} g · time ~{est.get('time_min')} min"
+def _hollow_item(hollow: dict[str, Any], loaded: bool) -> dict[str, Any]:
+    region = hollow["regions"][0]
+    spans = ", ".join(
+        f"{axis} {low:g}–{high:g}" for axis, low, high in zip("xyz", region["from_mm"], region["to_mm"])
     )
-    settings = est.get("settings_used") or {}
-    lines.append(
-        f"- Assumed settings: {settings.get('perimeters')} perimeters, {settings.get('infill_pct')}% infill, {settings.get('quantity')}× quantity"
+    more = f" and {len(hollow['regions']) - 1} more region(s)" if len(hollow["regions"]) > 1 else ""
+    action = (
+        f"Hollow it with at least {hollow['wall_mm']:g} mm walls. Open the pocket upwards or on a hidden side, "
+        "or give it a sloped roof, so it needs no supports. Less stiff than infill."
     )
-    if mat.get("sliced"):
-        sl = mat["sliced"]
-        lines.append(
-            f"- Sliced (measured, per copy): **{sl.get('total_g')} g** · {sl.get('time_min')} min · supports enabled={_fmt(sl.get('supports_enabled'))}"
-        )
-        lines.append(
-            f"- Sliced job total: **{sl.get('job_total_g')} g** · {sl.get('job_time_min')} min (quantity {sl.get('quantity')}, coupon {sl.get('coupon_g')} g)"
-        )
-    coupon_info = mat.get("coupon") or {}
-    if coupon_info.get("requested"):
-        lines.append(
-            f"- Coupon: requested · source={coupon_info.get('source')} · {coupon_info.get('grams')} g · {coupon_info.get('time_min')} min"
-        )
-    budget = mat.get("budget") or {}
-    if any(budget.get(k) is not None for k in ("max_material_g", "max_time_min", "max_cost", "material_cost_per_g")):
-        lines.append(
-            f"- Budget: material ≤ {budget.get('max_material_g')} g · time ≤ {budget.get('max_time_min')} min · cost ≤ {budget.get('max_cost')} · price/g={budget.get('material_cost_per_g')}"
-        )
-    tips = mat.get("savings_tips") or []
-    if tips:
-        lines.append("- Material-saving notes:")
-        for t in tips:
-            lines.append(f"  - {t}")
-    lines.append("")
+    if loaded:
+        action += " The part carries load: keep ribs along the load path and load-test it."
+    return {
+        "id": "HOLLOW",
+        "kind": "saving",
+        "issue": f"Thick interior at {spans} mm{more}: a cavity would use less plastic than the infill there.",
+        "action": action,
+        "saves_g": hollow["saves_g"],
+        "needs_user": True,
+    }
 
-    # Slice / lint
-    if report.get("slice_attempt") and not report["slice_attempt"].get("available", True):
-        lines.append(f"> Slice skipped: {report['slice_attempt'].get('error')}")
-        lines.append("")
+
+def build_improvements(report: dict[str, Any], mode: str) -> list[dict[str, Any]]:
+    """Open issues and savings, most important first, each marked auto or ask."""
+    loaded = report["brief"].get("load") in {"static", "dynamic", "impact"}
+    material = report["material_report"]
+    items: list[dict[str, Any]] = []
+    for f in sorted(report["findings"], key=lambda x: _SEVERITY_ORDER.get(x["severity"], 9)):
+        if f["severity"] not in {"error", "warning"}:
+            continue
+        fid = f["id"]
+        auto = mode == "auto" and fid in _AUTO_FIXABLE and not (loaded and fid in _ORIENTATION_FIXES)
+        support_g = material["estimated"]["support_g"] if fid in {"SUP-001", "SUP-002"} else 0
+        items.append(
+            {
+                "id": fid,
+                "kind": "must_fix" if f["severity"] == "error" else "improve",
+                "issue": f["message"],
+                "action": f.get("fix"),
+                "saves_g": support_g or None,
+                "needs_user": not auto,
+            }
+        )
+    split = report["metrics"].get("split_suggestion")
+    if split:
+        items.append(_split_item(split, material["estimated"]["density_g_cm3"], loaded))
+    hollow = report["metrics"].get("hollow_suggestion")
+    if hollow:
+        items.append(_hollow_item(hollow, loaded))
+    walls = material.get("wall_saving")
+    if walls:
+        items.append(
+            {
+                "id": "SAVE-WALLS",
+                "kind": "saving",
+                "issue": f"Uses {walls['from_perimeters']} walls; the use-case minimum is {walls['to_perimeters']}.",
+                "action": "Set brief.efficiency_priority=material to print at the minimum (less durable, still at the strength floor).",
+                "saves_g": walls["saves_g"],
+                "needs_user": True,
+            }
+        )
+    return items
+
+
+def _change_line(label: str, change: dict[str, Any]) -> str:
+    if not change["basis"]:
+        return f"{label}: material not comparable (no valid measurement in both runs)"
+    saved = change["saved_g"]
+    pct = f" ({abs(change['saved_pct']):g}%)" if change.get("saved_pct") is not None else ""
+    if saved > 0:
+        text = f"saved {saved:g} g{pct}"
+    elif saved < 0:
+        text = f"uses {-saved:g} g more{pct}"
+    else:
+        text = "no material change"
+    minutes = change.get("saved_min")
+    if minutes:
+        text += f", {abs(minutes):g} min {'faster' if minutes > 0 else 'slower'}"
+    return f"{label}: {text} · {change['from_g']:g} → {change['to_g']:g} g per copy [{change['basis']}]"
+
+
+def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
+    material = report["material_report"]
+    estimated = material["estimated"]
+    sliced = material.get("sliced")
+    last = report["changes"]["since_last"]
+    first = report["changes"]["since_first"]
+
+    verdict = f"Verdict: {report['verdict']}"
+    if last and last["verdict_before"] != report["verdict"]:
+        verdict += f" (was {last['verdict_before']})"
+    lines = [verdict, f"File: {report['file']} · {report['material']} · {report['brief']['use_case']}"]
+    if sliced and sliced.get("job_total_g") is not None:
+        lines.append(
+            f"Material: {sliced['job_total_g']} g, {sliced.get('job_time_min')} min for the whole job [sliced] "
+            f"({sliced['quantity']} × {sliced['per_copy_g']} g, coupon {sliced['coupon_g']} g)"
+        )
+    else:
+        lines.append(
+            f"Material: ~{estimated['total_g']} g, ~{estimated['time_min']} min for the whole job [estimated] "
+            f"(per copy: part {estimated['part_g']} g, supports {estimated['support_g']} g; coupon {estimated['coupon_g']} g)"
+        )
+
+    if last:
+        lines += ["", _change_line("Since last run", last)]
+        if first:
+            lines.append(_change_line("Since first run", first))
+        for fid, message in last["resolved"].items():
+            lines.append(f"  no longer reported: {fid} {message}")
+        for fid, message in last["new_issues"].items():
+            lines.append(f"  new: {fid} {message}")
+        if last["settings_changed"]:
+            changed = ", ".join(f"{k} {a} → {b}" for k, (a, b) in last["settings_changed"].items())
+            lines.append(f"  settings also changed: {changed}")
+
+    for f in report["findings"]:
+        if f["severity"] == "gate":
+            lines += ["", f"SAFETY GATE (not a certification): {f['message']}"]
+
+    lines.append("")
+    if report["improvements"]:
+        lines.append(f"Can be improved (mode: {report['improvement_mode']}):")
+        for i, item in enumerate(report["improvements"], 1):
+            tags = [item["kind"].replace("_", " ")]
+            if item["saves_g"]:
+                tags.append(f"saves up to ~{item['saves_g']:g} g per copy")
+            tags.append("ask user" if item["needs_user"] else "auto")
+            lines.append(f"  {i}. [{' · '.join(tags)}] {item['id']}: {item['issue']}")
+            if item["action"]:
+                lines.append(f"     → {item['action']}")
+    else:
+        lines.append("Can be improved: nothing found at the current use-case settings.")
+
+    if verbose:
+        lines += [f"  note {f['id']}: {f['message']}" for f in report["findings"] if f["severity"] == "info"]
+    attempt = report.get("slice_attempt") or {}
+    if not attempt.get("available", True):
+        lines.append(f"Not sliced: {attempt.get('error')}")
+    if report["coupon"].get("recommended"):
+        lines.append("Test coupon: " + "; ".join(report["coupon"].get("reasons", [])[:2]))
     if report.get("slice"):
-        sl = report["slice"]
-        lines.append("## Slice result")
-        lines.append("")
-        source = f" (source: {sl.get('backend_source')})" if sl.get("backend_source") else ""
-        lines.append(
-            f"- Backend: `{sl.get('backend')}`{source} · failed={_fmt(sl.get('failed'))} · warnings={len(sl.get('warnings') or [])}"
-        )
-        if sl.get("error"):
-            lines.append(f"- Error: {sl.get('error')}")
-        if sl.get("artifact_3mf"):
-            lines.append(f"- 3MF: `{sl.get('artifact_3mf')}`")
-        if sl.get("artifact_gcode"):
-            lines.append(f"- G-code: `{sl.get('artifact_gcode')}`")
-        if sl.get("profiles_used"):
-            lines.append(f"- Presets used: `{sl.get('profiles_used')}`")
-        if sl.get("bed_type"):
-            lines.append(f"- Bed type: `{sl.get('bed_type')}`")
-        if sl.get("effective_settings"):
-            lines.append(f"- Effective slicer settings (from G-code): `{sl.get('effective_settings')}`")
-        if sl.get("requested_settings"):
-            lines.append(f"- Requested settings: `{sl.get('requested_settings')}`")
-        if report.get("coupon", {}).get("slice"):
-            cs = report["coupon"]["slice"]
-            lines.append(
-                f"- Coupon slice: available={_fmt(cs.get('available'))} failed={_fmt(cs.get('failed'))} grams={cs.get('total_g')} time={cs.get('time_min')} min"
-            )
-        lines.append("")
-    lint = report.get("lint")
-    if lint:
-        lines.append("## printlint cross-check")
-        lines.append("")
-        lines.append(
-            f"- passed={_fmt(lint.get('passed'))} · score={lint.get('score')} · profile={lint.get('printer_profile')}/{lint.get('material_profile')} · failed findings={lint.get('failed_count')}"
-        )
-        if lint.get("material_note"):
-            lines.append(f"- Note: {lint.get('material_note')}")
-        lines.append("")
-
-    coupon = report.get("coupon") or {}
-    if coupon.get("recommended"):
-        lines.append("## Test coupon")
-        lines.append("")
-        for r in coupon.get("reasons") or []:
-            lines.append(f"- {r}")
-        lines.append("- Generate one with: `3dps coupon --out <job-dir>/coupon.stl`, then record the result with `3dps calibrate record ...`.")
-        lines.append("")
-
+        artifact = report["slice"].get("artifact_3mf") or report["slice"].get("artifact_gcode")
+        if artifact:
+            lines.append(f"Print file: {artifact}")
+    if report.get("renders"):
+        lines.append(f"Pictures of the changes: {report['renders']['jpg']} (also .svg)")
+    elif report.get("renders_error"):
+        lines.append(f"Pictures could not be drawn: {report['renders_error']}")
     if report.get("preview"):
-        lines.append(f"Preview: `{report['preview']}`")
-        lines.append("")
-
-    assumptions = brief.get("assumptions") or []
-    if assumptions:
-        lines.append("## Recorded assumptions")
-        lines.append("")
-        for a in assumptions:
-            lines.append(f"- {a}")
-        lines.append("")
-
-    lines.append("---")
-    lines.append("Geometry checks are heuristics; only a successful slice raises confidence to READY, and physical strength/safety always requires real testing.")
-    lines.append("")
+        lines.append(f"Preview: {report['preview']}")
+    lines.append(f"Details: {report['report_path']}")
     return "\n".join(lines)

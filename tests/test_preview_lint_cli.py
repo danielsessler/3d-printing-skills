@@ -6,6 +6,7 @@ from threedps.brief import normalize_brief
 from threedps.lint import run_printlint
 from threedps.mesh import load_mesh
 from threedps.preview import render_preview_svg
+from threedps.report import render_summary
 from threedps.verify import verify_model
 
 
@@ -45,23 +46,20 @@ def test_printlint_material_fallback_note(fixtures):
     assert "no 'pa' profile" in res["material_note"]
 
 
-def test_verify_model_no_slice_writes_reports(fixtures, tmp_path):
+def test_verify_model_writes_one_report(fixtures, tmp_path):
     brief = normalize_brief({"use_case": "household", "material": "pla"})
     out = tmp_path / "out"
     report = verify_model(fixtures["cube"], brief, out_dir=out, slice_enabled=False)
+    assert sorted(p.name for p in out.iterdir()) == ["report.json"]
+    report = verify_model(fixtures["cube"], brief, out_dir=out, slice_enabled=False, preview=True)
     assert report["verdict"] == "PASS (static)"
     assert report["counts"]["errors"] == 0
-    assert (out / "verify-report.json").exists()
-    assert (out / "verify-report.md").exists()
-    assert (out / "preview.svg").exists()
+    assert sorted(p.name for p in out.iterdir()) == ["preview.svg", "report.json"]
     assert report["preview"].endswith("preview.svg")
-    saved = json.loads((out / "verify-report.json").read_text())
+    saved = json.loads((out / "report.json").read_text())
     assert saved["verdict"] == "PASS (static)"
-    md = (out / "verify-report.md").read_text()
-    assert "PASS (static)" in md
-    assert "Material use" in md
-    # no input mutation
-    assert not (fixtures["cube"].parent / "cube.verify").exists()
+    # explicit --out keeps the model folder untouched
+    assert not (fixtures["cube"].parent / "3dps-output").exists()
 
 
 def test_verify_model_overhang_and_safety(fixtures, tmp_path):
@@ -72,7 +70,7 @@ def test_verify_model_overhang_and_safety(fixtures, tmp_path):
     report2 = verify_model(fixtures["cube"], food, out_dir=tmp_path / "food", slice_enabled=False, preview=False)
     assert report2["safety_gate"] is True
     assert report2["verdict"].startswith("CAUTION")
-    assert "not a safety certification" in (tmp_path / "food" / "verify-report.md").read_text()
+    assert "not a certification" in render_summary(report2)
 
 
 def test_verify_model_calibration_override_changes_limit(fixtures, tmp_path):

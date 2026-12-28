@@ -1033,15 +1033,17 @@ def _finalize_staged_outputs(stage: Path, out_dir: Path, result: dict[str, Any])
     out_dir.mkdir(parents=True, exist_ok=True)
     copied: dict[str, str] = {}
     for f in sorted(stage.iterdir()):
-        if f.is_file():
+        if f.is_file() and f.suffix.lower() in {".3mf", ".gcode"}:
             target = out_dir / f.name
             shutil.copy2(f, target)
             copied[f.name] = str(target)
+    # result.json is already parsed into the result; the staged copy is discarded.
+    result["result_json"] = None
     if result.get("failed"):
         result["artifact_3mf"] = None
         result["artifact_gcode"] = None
     else:
-        for field in ("artifact_3mf", "artifact_gcode", "result_json"):
+        for field in ("artifact_3mf", "artifact_gcode"):
             value = result.get(field)
             if value:
                 p = Path(value)
