@@ -54,7 +54,7 @@ A safety gate always prevents READY and adds a `gate` finding. Unreadable files 
 - Changed settings (material, layer height, walls, …) are listed beside the difference. An issue that is "no longer reported" may be gone because the brief changed, not the geometry.
 - Deleting `3dps-output/` or moving the model starts the history again.
 
-- `changes.jpg`/`.svg` show up to five steps: the first version and the latest four. A step is added when the shape or its estimated weight changes; checking the same version again only refreshes its numbers. The SVG holds the same images with sharp text.
+- `changes.jpg`/`.svg` show up to five steps: the first version and the latest four. Each step is drawn from above and below on the front and on the opposite side. A step is added when the shape or its estimated weight changes; checking the same version again only refreshes its numbers. The SVG holds the same images with sharp text.
 - Blue marks triangles whose centre is not on the previous version's surface, after lining both versions up. Small changes inside one large flat face, such as a filled hole, may stay grey, and a rotated part turns mostly blue. Red also includes short bridges that need no support. Parts above 30,000 triangles after simplification are not drawn.
 
 ## Hollowing suggestion

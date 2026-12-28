@@ -32,6 +32,9 @@ def test_history_keeps_first_and_latest_steps(tmp_path):
     svg = ET.parse(report["renders"]["svg"]).getroot()
     text = " ".join(t.text for t in svg.iter("{http://www.w3.org/2000/svg}text"))
     assert "Step 1:" in text and "Step 6 (now):" in text
+    for view in ("from above", "from below", "opposite side, from above", "opposite side, from below"):
+        assert view in text
+    assert len(list(svg.iter("{http://www.w3.org/2000/svg}image"))) == 4 * len(steps)
 
 
 def test_settings_change_is_a_step_without_changed_surfaces(fixtures):
