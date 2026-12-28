@@ -23,14 +23,14 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 
 ## Walls, infill, material saving
 
-- Minimum wall thickness must be ≥ nozzle diameter (impossible below that) and above the use-case floor (see materials/use-cases table). Thin walls fail the use case even when the printer can form them.
+- Minimum wall thickness must be ≥ nozzle diameter (impossible below that) and above the use-case floor (see materials/use-cases table). Thin walls fail the use case even when the printer can form them. Floors and flat plates are checked too: below the wall minimum warns, below half of it fails.
 - Slicer walls (perimeters) build the skin; infill supports top surfaces. **Shell + infill beats a solid block** for material saving; only make solid where load paths or top surfaces need it.
 - `dirty-workshop` (rough/abusive): ≥1.6 mm walls, 3–4 perimeters, ≥25% infill, impact-tolerant material (PETG/ASA class), sturdy orientation, fillets. Don't shave below these to save material.
 - `mechanical-load`: ≥1.8 mm walls, 4 perimeters, ≥30% infill, load along XY.
 - `decorative`: can use 0.8 mm walls / 2 perimeters / 10% infill and low material priority.
 - Savings levers, in order of preference: eliminate supports by geometry/orientation → reduce over-travel/height → reduce perimeters toward the use-case minimum only when `efficiency_priority` is `material`/`time` → hollow/tray/split → coupon instead of full reprints. The preset `infill_pct` **is** the use-case floor; never suggest lowering infill below it (verify no longer emits below-floor infill tips). **Never silently go below the strength floor**; present each trade-off.
 - Heuristic mass in `3dps` estimates shell+infill from mesh volume/surface area and supports from non-bridge overhang footprint; whole-job totals multiply by `quantity` and add the coupon (sliced actual when available, else heuristic of the actual coupon geometry without supports). Slice with real presets for measured grams/time; unmeasured budgets cap at CAUTION.
-- Bridges are classified separately from cantilevers: a horizontal underside supported by vertical walls on two opposing sides with span within the guideline (~20 mm) is a bridge (warning only if longer); one-sided or unsupported ceilings are overhangs requiring supports. Exact 45° chamfers pass with a 0.5° tolerance.
+- Bridges are classified separately from cantilevers: a horizontal underside held by walls at both ends everywhere is a bridge (warning only above ~20 mm); a cap around a post and one-sided or unsupported ceilings are overhangs requiring supports. Exact 45° chamfers pass with a 0.5° tolerance.
 
 ### Hollowing without supports
 

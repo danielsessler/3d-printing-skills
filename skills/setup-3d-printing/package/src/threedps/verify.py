@@ -17,7 +17,7 @@ from .mesh import analyze_mesh, load_mesh
 from .preview import render_preview_svg
 from .report import REPORT_NAME, build_improvements, compare, load_previous, snapshot
 from .rules import evaluate, wall_count
-from .slicers import slice_model
+from .slicers import bed_exclusions, slice_model
 from .split import suggest_split
 from .timeline import update_timeline
 
@@ -31,6 +31,35 @@ def _resolve_context(brief: dict[str, Any], config: dict[str, Any]) -> dict[str,
         material_key = "pla"
     material = material_info(material_key) or material_info("pla") or {}
     return {"preset": preset, "material_key": material_key, "material": material}
+
+
+# Bambu Studio placed parts 3 mm from a blocked area and refused them at 2 mm.
+_BLOCKED_AREA_MARGIN_MM = 2.5
+
+
+def _clears_blocked_areas(mesh, bed: list[float], blocked: list[list[tuple[float, float]]]) -> bool:
+    """Whether the footprint fits somewhere on the bed, as is or turned 90°, clear of blocked areas."""
+    from itertools import product
+
+    from shapely import affinity
+    from shapely.geometry import MultiPoint, Polygon, box
+
+    areas = [box(*Polygon(points).bounds).buffer(_BLOCKED_AREA_MARGIN_MM, join_style="mitre") for points in blocked]
+    outline = MultiPoint(mesh.vertices[:, :2]).convex_hull
+    for shape in (outline, affinity.rotate(outline, 90)):
+        x0, y0, x1, y1 = shape.bounds
+        free = (bed[0] - (x1 - x0), bed[1] - (y1 - y0))
+        if min(free) < -0.05:
+            continue
+        options = [
+            [v for v in {0.0, free[axis] / 2, free[axis], *(b.bounds[axis + 2] for b in areas)} if v <= free[axis] + 0.05]
+            for axis in (0, 1)
+        ]
+        for x, y in product(*options):
+            placed = affinity.translate(shape, x - x0, y - y0)
+            if all(placed.intersection(area).area < 0.01 for area in areas):
+                return True
+    return False
 
 
 def verify_model(
@@ -80,6 +109,10 @@ def verify_model(
         min_wall_mm=min_wall,
         bed_mm=bed,
     )
+    # Reading the preset takes a moment, so only for parts big enough to be affected.
+    if metrics["fits_bed_current"] and min(mesh.extents[0] / bed[0], mesh.extents[1] / bed[1]) > 0.5:
+        blocked = bed_exclusions(config, effective_brief.get("printer"))
+        metrics["clears_blocked_bed_area"] = not blocked or _clears_blocked_areas(mesh, bed, blocked)
     split = suggest_split(mesh, overhang_limit_deg=overhang_limit, bed_mm=metrics["bed_mm"])
     split_pieces = split.pop("meshes") if split else None
     metrics["split_suggestion"] = split
@@ -87,10 +120,10 @@ def verify_model(
     out = pths.prepare_output_dir(Path(out_dir) if out_dir else pths.default_output_dir(file_path))
     previous = load_previous(out, file_path)
 
-    # All non-STL formats are sliced/linted from the exact normalized mm mesh we
-    # measured (STEP conversion, 3MF unit scaling, OBJ seam merge, PLY support).
+    # Anything changed while loading is sliced/linted from the exact normalized mm mesh
+    # we measured (sliver removal, STEP conversion, 3MF unit scaling, OBJ seam merge, PLY support).
     temp_stl: Path | None = None
-    if file_path.suffix.lower() != ".stl":
+    if file_path.suffix.lower() != ".stl" or mesh.metadata.get("slivers_removed"):
         tmp = tempfile.NamedTemporaryFile(suffix=".stl", prefix="3dps-normalized-", delete=False)
         tmp.close()
         temp_stl = Path(tmp.name)

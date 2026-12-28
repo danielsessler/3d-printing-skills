@@ -34,8 +34,10 @@ If a small change turns out to need anything from a higher row, stop and use tha
 Use the shared environment created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`). Check with:
 
 ```bash
-<venv>/bin/3dps doctor
+<venv>/bin/3dps doctor --require 0.4.0
 ```
+
+If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
 
 If the Python environment is missing, run the `setup-3d-printing` workflow first (it asks before system installs). A configured slicer is **not** required to design/export or statically verify — `doctor` separates engine health (`ok`) from `sliced_ready`; static verification reaches `PASS (static)`, while `READY (sliced)` needs a configured slicer (ask before installing one; never install another slicer while one exists).
 Inside generated scripts the helper library is importable as `threedps.helpers` (run the script with `<venv>/bin/python`).
@@ -104,6 +106,7 @@ Rules of thumb (details and numbers in `references/design-rules.md` and `referen
 - **Supports**: avoid by design by default. Keep overhangs within the material limit (often 45° from vertical; PLA ~50°); use chamfers, teardrops for horizontal holes, split parts along hidden planes, or rotate. When a shape cannot print cleanly in any orientation, **suggest printing it as several pieces** to screw or glue together (see Splitting below). Never rely on supports unless the user allows them or confirms after you show the cost.
 - **Strength follows layers**: FDM parts are weakest across Z. Orient so tension/impact runs in XY; add fillets/ribs at stress risers; avoid loading screw bosses/necks across layers. Geometry checks are heuristics — tell the user a physical load test is required for structural parts.
 - **Fits**: default 0.2 mm per side clearance for sliding/removable fits; holes for M3 ≈ 3.4 mm; declare each fit in `clearances` with `designed_mm` and print a test coupon when uncertain. Never assume a joint's intent — it is declared by the user.
+- **Large ABS/ASA/PA parts and all PC**: need an enclosure (`MAT-009`). Ask whether the printer has one and save it with `3dps setup preferences --enclosure yes|no`.
 - **Material choice**: match environment (UV → ASA/PETG, not PLA in sun; heat → ABS/ASA/PA/PC; tough/rough → PETG/ASA; flex → TPU). Check `3dps presets --json`.
 - **Material saving**: prefer shell + infill over solid blocks; avoid supports via geometry; keep walls at the use-case floor (not below); hollow/tray where appropriate; split oversized or overhang-heavy parts; use a small test coupon instead of reprinting the whole part blindly. Always show the trade-off ("saves X g/time, reduces Y") rather than silently weakening the part.
 - **If `minimize_material` is true — symmetric cut-outs with stability bias**: after the base solid is correct, try cellular cut-outs on wide, thin sections using `3dps lighten` (or `threedps.lightweight.lighten_stl` inside `part.py` so it stays reproducible):

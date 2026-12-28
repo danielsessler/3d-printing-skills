@@ -36,7 +36,7 @@ It creates `~/.local/share/3d-printing-skills/venv` (Python 3.12 via `uv`; `prin
 <venv>/bin/3dps setup configure --backend <backend> --printer "<printer model>" --nozzle 0.4 --material pla --bed-type "Textured PEI Plate"
 ```
 
-Setup also asks how improvements should be applied: `ask` lets you pick each change, `auto` lets the agent apply safe geometry fixes. Change it any time with `3dps setup preferences --improvements ask|auto`.
+Setup also asks how improvements should be applied: `ask` lets you pick each change, `auto` lets the agent apply safe geometry fixes. Change it any time with `3dps setup preferences --improvements ask|auto`. Use `--enclosure yes|no` to record whether the printer is enclosed.
 
 Ask before installing a slicer. Use an already-installed one; only install OrcaSlicer if none exists and the user has no preference.
 

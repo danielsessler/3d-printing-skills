@@ -40,7 +40,7 @@ python3 <this-skill-dir>/scripts/setup.py --yes
 Check environment any time:
 
 ```bash
-<venv>/bin/3dps doctor
+<venv>/bin/3dps doctor --require 0.4.0
 ```
 
 ### 2. Detect what is installed
@@ -95,6 +95,14 @@ Always ask this, even when no slicer is installed: *"When a check finds somethin
 ```
 
 Never choose for the user. Until they answer, `ask` applies. Re-run the command to change it.
+
+Also ask *"Does your printer have an enclosure?"* It decides whether large ABS, ASA or nylon parts and any PC part get a warping warning:
+
+```bash
+<venv>/bin/3dps setup preferences --enclosure <yes|no>
+```
+
+The answer is cleared when a different printer is configured.
 
 ### 5. Optional calibration
 

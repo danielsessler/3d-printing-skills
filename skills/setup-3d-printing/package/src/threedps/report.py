@@ -13,7 +13,7 @@ REPORT_NAME = "report.json"
 # intended bodies, budgets, supports consent or strength always needs the user.
 _AUTO_FIXABLE = {
     "MESH-001", "MESH-003", "BED-001", "BED-003", "BED-004", "BED-005",
-    "SUP-001", "SUP-002", "SUP-003", "WALL-001", "WALL-002",
+    "SUP-001", "SUP-002", "SUP-003", "WALL-001", "WALL-002", "FLOOR-001",
     "LINT-P001", "LINT-P003", "LINT-P005", "LINT-P006", "LINT-P007",
 }
 # These fixes may reorient the part, which changes strength across layers.
@@ -259,6 +259,9 @@ def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
 
     if verbose:
         lines += [f"  note {f['id']}: {f['message']}" for f in report["findings"] if f["severity"] == "info"]
+    declared = [c.get("name") or "unnamed" for c in report["brief"].get("clearances") or [] if c.get("measured_mm") is None]
+    if declared:
+        lines.append(f"Fits use the gap declared in the brief, not one measured in the model: {', '.join(declared)}")
     attempt = report.get("slice_attempt") or {}
     if not attempt.get("available", True):
         lines.append(f"Not sliced: {attempt.get('error')}")

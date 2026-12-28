@@ -22,6 +22,7 @@ Environment variable names must start with a letter (shell limitation), hence `T
     "name": "<printer model>",
     "bed_mm": [256.0, 256.0, 250.0],
     "nozzle_mm": 0.4,
+    "enclosed": null,
     "calibrated": false
   },
   "slicer": {
@@ -65,6 +66,8 @@ Environment variable names must start with a letter (shell limitation), hence `T
 
 Notes:
 - `printer.bed_mm` is derived from the selected machine preset's `printable_area` and `printable_height` (fallback `[220, 220, 250]`).
+- `printer.enclosed` is `true`, `false` or `null` (not known); set it with `3dps setup preferences --enclosure yes|no`.
+- Areas the printer keeps clear are read from the machine preset (`bed_exclude_area`) when needed, not stored here.
 - `slicer.presets` are real preset names from the installed slicer. `slicer.filaments` maps each supported material to a compatible filament preset; `verify` uses it when the brief material changes, or auto-selects another compatible one.
 - `defaults.improvement_mode` is `ask`, `auto`, or `null` (not chosen yet, treated as `ask`). Set it with `3dps setup preferences --improvements ask|auto`.
 - `calibration.profiles` holds values per material and nozzle and overrides engine defaults. The values directly under `calibration` are shared by all materials; they are used when no material was known, and in files from older versions.

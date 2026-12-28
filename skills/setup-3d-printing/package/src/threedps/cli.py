@@ -109,11 +109,15 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                     print(f"Note: {data['note']}")
             return 0
         if args.setup_action == "preferences":
-            data = setup_logic.preferences(improvements=args.improvements)
+            data = setup_logic.preferences(
+                improvements=args.improvements,
+                enclosed=None if args.enclosure is None else args.enclosure == "yes",
+            )
             if args.json:
                 _print_json(data)
             else:
                 print(f"Improvements: {data['improvement_mode'] or 'not chosen yet (treated as ask)'}")
+                print(f"Printer enclosure: {({True: 'yes', False: 'no'}).get(data['enclosed'], 'not known')}")
             return 0
         if args.setup_action == "presets":
             data = setup_logic.preset_listing(args.backend, kind=args.kind, match=args.match)
@@ -139,7 +143,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 def _cmd_doctor(args: argparse.Namespace) -> int:
     from .setup_logic import doctor
 
-    data = doctor()
+    data = doctor(require=args.require)
     if args.json:
         _print_json(data)
     else:
@@ -628,8 +632,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--bed-type", help="Slicer build-plate type (Bambu/Orca), e.g. 'Textured PEI Plate'")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=_cmd_setup)
-    q = setup_sub.add_parser("preferences", help="Show or save how improvements are applied.")
+    q = setup_sub.add_parser("preferences", help="Show or save how improvements are applied and whether the printer is enclosed.")
     q.add_argument("--improvements", choices=IMPROVEMENT_MODES, help="ask: user picks each fix; auto: agent applies safe fixes")
+    q.add_argument("--enclosure", choices=["yes", "no"], help="Whether the printer has an enclosure (matters for ABS, ASA, PA and PC)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=_cmd_setup)
     q = setup_sub.add_parser("presets", help="List available slicer presets (machine/process/filament).")
@@ -641,6 +646,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=_cmd_setup)
 
     p = sub.add_parser("doctor", help="Check environment, deps, slicers and config.")
+    p.add_argument("--require", metavar="VERSION", help="Fail when this engine is older than the version a skill needs")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_doctor)
 

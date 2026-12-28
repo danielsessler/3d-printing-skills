@@ -15,8 +15,10 @@ Verification itself does not edit a model. If the user asks for a redesign, a re
 Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
 
 ```bash
-<venv>/bin/3dps doctor
+<venv>/bin/3dps doctor --require 0.4.0
 ```
+
+If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
 
 - If the environment is missing → run `setup-3d-printing`. `doctor` reports `ok` (static engine usable) separately from `sliced_ready` (slicer + workshop configured).
 - If no slicer is configured → you can still verify statically (best verdict `PASS (static)`); `READY (sliced)` needs an installed slicer + validated presets. Never install another slicer automatically; ask first, and only install OrcaSlicer if no slicer exists and the user has no preference.
@@ -53,7 +55,7 @@ Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`)
 Supports are **avoided by default**. If non-bridge overhangs exceed the limit:
 - supports not allowed → **FAIL** with redesign/orientation fix hints; offer to redesign or ask the user whether supports are acceptable. If the user already explicitly refused supports for this part, do not immediately push again — present redesign options first.
 - supports allowed → the slice enables supports (with the support threshold set from the overhang limit) and reports their material/time cost. **`SUP-001` is still a warning after a supported slice**, so a supported print stays `CAUTION — TEST FIRST` (not READY) until supports are removed or another acceptable path is agreed. State that explicitly.
-- True bridges (horizontal spans between opposing supports) are classified separately from cantilevers; short bridges within the guideline are reported without failing; bridges longer than the threshold warn (`SUP-003`). Cantilevered ceilings still require support.
+- True bridges (every part of the ceiling lies between two supporting walls; a cap around a post does not) are classified separately from cantilevers; short bridges within the guideline are reported without failing; bridges longer than the threshold warn (`SUP-003`). Cantilevered ceilings still require support.
 Never enable supports without the user's confirmation (`brief.supports_allowed = true`).
 
 ### Slicer backends
@@ -81,8 +83,11 @@ Never enable supports without the user's confirmation (`brief.supports_allowed =
 
 - Mesh: readable, watertight, consistent winding, bodies count (vs declared `bodies`), floating components, plausible units, bed fit/rotation, seated at Z=0, bed contact area.
 - Supports/overhangs: non-bridge overhang area beyond material/calibration limit (with 0.5° float tolerance so exact 45° chamfers pass), worst angle, estimated support footprint/grams; true bridges classified by opposing supports with span vs guideline; candidate orientations (deduplicated).
+- Floors and flat sections: thinner than the use-case wall minimum → `FLOOR-001` warning, below half of it → error. A thin floor can be fine when nothing loads it; ask the user rather than assuming.
+- Bed areas the printer keeps clear, read from the configured machine preset (`BED-006`).
+- Enclosure for large ABS/ASA/PA parts and all PC (`MAT-009`): ask the user, then save it with `3dps setup preferences --enclosure yes|no`.
 - Walls: inward ray-cast wall thickness vs nozzle and use-case floor, sampled from largest faces first and weighted by face area; spots listed; failed measurement caps at CAUTION.
-- Fits: declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
+- Fits (the tool never measures gaps in the model; when you have the source, check that it really uses `designed_mm`): declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
 - Material/use case: material recommendation, UV/outdoor and hot/dishwasher service-temperature limits, wet/chemical notes, impact/brittleness for rough use, load-direction vs layer lines. Unknown load direction (`LOAD-002`), or `mechanical-load` with no load declared (`LOAD-003`), caps at CAUTION: ask the user, do not guess to clear it.
 - **printlint** cross-check (MIT v0.7.0): independent evidence; extra findings are included, duplicates collapsed; a printlint execution error is reported (`LINT-ERR`) and caps at CAUTION rather than looking clean.
 - **Material-saving pass**: heuristic grams (part + supports + purge + coupon) and time, plus **sliced measured** per-copy grams/time and whole-job totals (`per-copy × quantity + coupon`); budgets checked against the **same job scope** (`max_material_g`, `max_time_min`, `max_cost` with `material_cost_per_g` or config `defaults.price_per_g`). Unmeasured budgets or missing price are warnings (CAUTION), never silent passes. Savings tips never go below the use-case floors (e.g. no lowering infill below the preset floor). Present trade-offs, never silently weaken the part.

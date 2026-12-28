@@ -59,6 +59,24 @@ def _three_mf_unit_scale(path: Path) -> float:
     return 1.0
 
 
+def _drop_slivers(mesh):
+    """Close seams caused by zero-area triangles in CAD tessellation.
+
+    Only points closer than 0.0001 mm are merged, and only when that alone gives
+    a closed solid, so real holes and bad normals are still reported.
+    """
+    if mesh.is_watertight:
+        return mesh
+    cleaned = mesh.copy()
+    cleaned.merge_vertices(digits_vertex=4)
+    cleaned.update_faces(cleaned.nondegenerate_faces())
+    cleaned.remove_unreferenced_vertices()
+    if not (len(cleaned.faces) and cleaned.is_volume):
+        return mesh
+    cleaned.metadata["slivers_removed"] = True
+    return cleaned
+
+
 def load_mesh(path: str | Path):
     """Load STL/3MF/OBJ/PLY/STEP as a single trimesh.Trimesh (mm)."""
     import trimesh
@@ -87,7 +105,7 @@ def load_mesh(path: str | Path):
         scale = _three_mf_unit_scale(p)
         if scale != 1.0:
             loaded.apply_scale(scale)
-    return loaded
+    return _drop_slivers(loaded)
 
 
 def _load_step(path: Path):
@@ -112,9 +130,62 @@ def _face_angles_deg(normals: np.ndarray) -> np.ndarray:
     return np.degrees(np.arcsin(np.clip(-nz, 0.0, 1.0)))
 
 
+def _holds_ceiling(triangle: np.ndarray, normal: np.ndarray, ceiling_z: float) -> bool:
+    """Whether an adjacent face is a wall that reaches down from the ceiling."""
+    low, high = float(triangle[:, 2].min()), float(triangle[:, 2].max())
+    return abs(float(normal[2])) <= 0.5 and low < ceiling_z - 0.25 and high >= ceiling_z - 0.5
+
+
+def _bridge_span(triangles: np.ndarray, areas: np.ndarray, edges: np.ndarray, supported: np.ndarray) -> float | None:
+    """Longest unsupported span of a flat ceiling, or None when part of it is a cantilever.
+
+    From points spread over the ceiling, lines are followed in both directions to
+    its boundary. A point is bridged when some line ends on a supporting wall at
+    both ends; a cap around a post has walls too, but only at one end.
+    """
+    if supported.sum() < 2 or areas.sum() <= 0:
+        return None
+    rng = np.random.default_rng(0)
+    pick = rng.choice(len(triangles), size=128, p=areas / areas.sum())
+    u, v = rng.random((2, len(pick)))
+    flip = u + v > 1
+    u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
+    corner = triangles[pick]
+    points = corner[:, 0] + u[:, None] * (corner[:, 1] - corner[:, 0]) + v[:, None] * (corner[:, 2] - corner[:, 0])
+
+    # Straight across from the supports first, plus evenly spread directions.
+    along = edges[supported][:, 1] - edges[supported][:, 0]
+    across = np.degrees(np.arctan2(along[:, 0], -along[:, 1])) % 180
+    walls = np.unique(np.round(across))
+    if len(walls) > 12:
+        walls = walls[np.linspace(0, len(walls) - 1, 12).astype(int)]
+    angles = np.radians(np.unique(np.concatenate([walls, np.arange(0, 180, 22.5)])))
+
+    start, step = edges[:, 0], edges[:, 1] - edges[:, 0]
+    best = np.full(len(points), np.inf)
+    offset = start[None] - points[:, None]
+    for angle in angles:
+        d = np.array([np.cos(angle), np.sin(angle)])
+        cross = d[0] * step[:, 1] - d[1] * step[:, 0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (offset[:, :, 0] * step[:, 1] - offset[:, :, 1] * step[:, 0]) / cross
+            w = (offset[:, :, 0] * d[1] - offset[:, :, 1] * d[0]) / cross
+        hit = (np.abs(cross) > 1e-9) & (w >= -1e-6) & (w <= 1 + 1e-6)
+        ahead = np.where(hit & (t >= 0), t, np.inf)
+        behind = np.where(hit & (t < 0), -t, np.inf)
+        i, j = ahead.argmin(axis=1), behind.argmin(axis=1)
+        rows = np.arange(len(points))
+        length = ahead[rows, i] + behind[rows, j]
+        ok = np.isfinite(length) & supported[i] & supported[j]
+        best = np.where(ok, np.minimum(best, length), best)
+    bridged = np.isfinite(best)
+    # A few points beside a corner or facet may miss; they do not make a cantilever.
+    return float(best[bridged].max()) if bridged.mean() >= 0.95 else None
+
+
 def _classify_bridges(mesh, verts: np.ndarray, normals: np.ndarray, faces: np.ndarray, horizontal: np.ndarray) -> tuple[set[int], list[dict[str, Any]]]:
-    """Split horizontal downward faces into true bridges (support walls on two
-    opposite sides extending below the face) vs cantilevered ceilings."""
+    """Split horizontal downward faces into true bridges (held by walls at both
+    ends) and cantilevered ceilings."""
     horiz_idx = set(int(i) for i in np.where(horizontal)[0])
     if not horiz_idx:
         return set(), []
@@ -161,43 +232,20 @@ def _classify_bridges(mesh, verts: np.ndarray, normals: np.ndarray, faces: np.nd
         cset = set(cluster)
         fz = face_z[cluster].reshape(-1, 3)
         z_c = float(fz[:, 2].mean())
-        bbox_min = fz.min(axis=0)
-        bbox_max = fz.max(axis=0)
         cluster_center = fz.mean(axis=0)
-        support_dirs: list[tuple[float, float]] = []
+        edges: list[tuple[int, int]] = []
+        supported: list[bool] = []
         for fi in cluster:
             a, b, c = faces[fi]
             for e0, e1 in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
                 key = (e0, e1) if e0 < e1 else (e1, e0)
-                for nb in all_edge_map.get(key, []):
-                    if nb in cset:
-                        continue
-                    nb_verts = verts[faces[nb]]
-                    nb_z_min = float(nb_verts[:, 2].min())
-                    nb_z_max = float(nb_verts[:, 2].max())
-                    if abs(float(normals[nb, 2])) > 0.5:
-                        continue
-                    # Supporting wall must extend below the underside.
-                    if not (nb_z_min < z_c - 0.25 and nb_z_max >= z_c - 0.5):
-                        continue
-                    mid = (verts[e0] + verts[e1]) / 2.0
-                    dx = float(mid[0] - cluster_center[0])
-                    dy = float(mid[1] - cluster_center[1])
-                    norm = math.hypot(dx, dy)
-                    if norm > 1e-6:
-                        support_dirs.append((dx / norm, dy / norm))
-        is_bridge = False
-        bridge_axis = None
-        for i in range(len(support_dirs)):
-            for j in range(i + 1, len(support_dirs)):
-                dot = support_dirs[i][0] * support_dirs[j][0] + support_dirs[i][1] * support_dirs[j][1]
-                if dot < -0.5:
-                    is_bridge = True
-                    # dominant separation axis is the axis of the opposing supports
-                    bridge_axis = "x" if abs(support_dirs[i][0]) + abs(support_dirs[j][0]) > abs(support_dirs[i][1]) + abs(support_dirs[j][1]) else "y"
-        if is_bridge:
+                if len(edge_faces[key]) > 1:
+                    continue  # inside the ceiling
+                edges.append(key)
+                supported.append(any(_holds_ceiling(verts[faces[nb]], normals[nb], z_c) for nb in all_edge_map.get(key, []) if nb not in cset))
+        span = _bridge_span(verts[faces[cluster]][:, :, :2], np.asarray(mesh.area_faces[cluster]), verts[np.array(edges, dtype=int).reshape(-1, 2)][:, :, :2], np.array(supported, dtype=bool))
+        if span is not None:
             bridge_faces.update(cluster)
-            span = (bbox_max[0] - bbox_min[0]) if bridge_axis == "x" else (bbox_max[1] - bbox_min[1])
             area = float(np.sum(mesh.area_faces[cluster]))
             reports.append(
                 {
@@ -271,13 +319,19 @@ def _overhang_stats(mesh, verts: np.ndarray, limit_deg: float) -> dict[str, Any]
     }
 
 
-def _thin_wall_stats(mesh, verts: np.ndarray, threshold_mm: float, max_samples: int = 1500) -> dict[str, Any]:
+def _thickness_stats(
+    mesh, verts: np.ndarray, threshold_mm: float, *, floors: bool = False, max_samples: int = 1500
+) -> dict[str, Any]:
+    """Thickness behind upright faces, or behind flat top and bottom faces with floors=True."""
     normals = mesh.face_normals
     centroids = verts[mesh.faces].mean(axis=1)
     areas = mesh.area_faces
     z_min = float(verts[:, 2].min())
     # Near-vertical faces (normal within ~45 deg of horizontal)
-    candidates = np.where((np.abs(normals[:, 2]) < 0.72) & (centroids[:, 2] > z_min + 0.1))[0]
+    if floors:
+        candidates = np.where(np.abs(normals[:, 2]) > 0.95)[0]
+    else:
+        candidates = np.where((np.abs(normals[:, 2]) < 0.72) & (centroids[:, 2] > z_min + 0.1))[0]
     if len(candidates) == 0:
         return {
             "threshold_mm": threshold_mm,
@@ -304,10 +358,12 @@ def _thin_wall_stats(mesh, verts: np.ndarray, threshold_mm: float, max_samples: 
         import trimesh
 
         intersector = trimesh.ray.ray_triangle.RayMeshIntersector(mesh)
-        locations, index_ray, _ = intersector.intersects_location(
+        locations, index_ray, index_tri = intersector.intersects_location(
             origins, directions, multiple_hits=False
         )
-        for loc, ray_idx in zip(locations, index_ray):
+        for loc, ray_idx, tri_idx in zip(locations, index_ray, index_tri):
+            if floors and abs(normals[tri_idx, 2]) < 0.95:
+                continue  # tapering edge, not a flat section
             d = float(np.linalg.norm(loc - origins[ray_idx]) + offset)
             if np.isnan(thicknesses[ray_idx]) or d < thicknesses[ray_idx]:
                 thicknesses[ray_idx] = d
@@ -361,6 +417,7 @@ def _thin_wall_stats(mesh, verts: np.ndarray, threshold_mm: float, max_samples: 
         "thin_samples": int(thin_mask.sum()),
         "thin_fraction": round(float(thin_mask.sum() / len(values)), 4),
         "thin_area_fraction": round(thin_area / total_area, 4) if total_area > 0 else 0.0,
+        "thin_area_mm2": round(thin_area, 2),
         "min_mm": round(float(np.min(values)), 3),
         "p5_mm": round(float(np.percentile(values, 5)), 3),
         "spots": spots,
@@ -517,7 +574,8 @@ def analyze_mesh(
     bounds = [[round(float(x), 3) for x in mesh.bounds[0]], [round(float(x), 3) for x in mesh.bounds[1]]]
     bodies = _contact_and_bodies(mesh, verts)
     overhang = _overhang_stats(mesh, verts, overhang_limit_deg)
-    thin = _thin_wall_stats(mesh, verts, min_wall_mm)
+    thin = _thickness_stats(mesh, verts, min_wall_mm)
+    thin_floors = _thickness_stats(mesh, verts, min_wall_mm, floors=True)
     orientations = _orientation_candidates(mesh, verts, overhang_limit_deg, bed)
     tol = 0.05
     fits_current = bool(extents[0] <= bed[0] + tol and extents[1] <= bed[1] + tol and extents[2] <= bed[2] + tol)
@@ -541,6 +599,7 @@ def analyze_mesh(
         "units_plausible": bool(2.0 <= float(extents.max()) <= 1000.0),
         "overhang": overhang,
         "thin_walls": thin,
+        "thin_floors": thin_floors,
         "body_count": bodies["body_count"],
         "bodies": bodies["bodies"],
         "cavities": bodies.get("cavities", 0),

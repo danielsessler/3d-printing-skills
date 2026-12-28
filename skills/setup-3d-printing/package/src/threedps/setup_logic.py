@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from . import paths as pths
 from .brief import normalize_material
 from .data import materials
@@ -230,6 +231,8 @@ def configure(
         chosen_bed = bed_type or previous_bed_type or DEFAULT_BED_TYPE
         cfg["slicer"]["bed_type"] = str(chosen_bed)
     cfg.setdefault("printer", {})
+    if printer_model and cfg["printer"].get("name") not in {None, printer_model}:
+        cfg["printer"]["enclosed"] = None
     cfg["printer"]["name"] = printer_model or cfg["printer"].get("name")
     if bed:
         cfg["printer"]["bed_mm"] = bed
@@ -262,18 +265,40 @@ def configure(
     return result
 
 
-def preferences(*, improvements: str | None = None) -> dict[str, Any]:
-    """Show, and optionally save, agent behaviour preferences. Works without a slicer."""
+def preferences(*, improvements: str | None = None, enclosed: bool | None = None) -> dict[str, Any]:
+    """Show, and optionally save, choices only the user can make. Works without a slicer."""
     cfg = pths.load_config()
     if improvements is not None:
         cfg["defaults"]["improvement_mode"] = improvements
+    if enclosed is not None:
+        cfg["printer"]["enclosed"] = enclosed
+    if improvements is not None or enclosed is not None:
         pths.save_config(cfg)
-    return {"improvement_mode": pths.improvement_mode(cfg), "config_path": str(pths.config_path())}
+    return {"improvement_mode": pths.improvement_mode(cfg), "enclosed": cfg["printer"]["enclosed"], "config_path": str(pths.config_path())}
 
 
-def doctor() -> dict[str, Any]:
-    """Report environment health: shared venv, dependencies, config, slicers."""
+def _version_tuple(text: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(part) for part in text.split("."))
+    except ValueError:
+        raise SlicerError(f"Version must look like 1.2.3, got {text!r}") from None
+
+
+def doctor(require: str | None = None) -> dict[str, Any]:
+    """Report environment health: shared venv, dependencies, config, slicers.
+
+    require: engine version the calling skill was written for.
+    """
     checks: list[dict[str, Any]] = []
+    if require is not None:
+        checks.append(
+            {
+                "name": "engine_version",
+                "ok": _version_tuple(__version__) >= _version_tuple(require),
+                "detail": f"{__version__} (skills need {require} or newer)",
+                "fix": "Re-run setup-3d-printing/scripts/setup.py to update the engine.",
+            }
+        )
     venv = pths.venv_dir()
     checks.append(
         {
@@ -345,7 +370,7 @@ def doctor() -> dict[str, Any]:
     )
     by_name = {c["name"]: c for c in checks}
     engine_ok = all(
-        by_name[n]["ok"] for n in ("shared_venv", "venv_python", "python_deps", "printlint") if n in by_name
+        by_name[n]["ok"] for n in ("engine_version", "shared_venv", "venv_python", "python_deps", "printlint") if n in by_name
     )
     sliced_ready = bool(by_name["slicer_installed"]["ok"] and by_name["workshop_configured"]["ok"])
     return {

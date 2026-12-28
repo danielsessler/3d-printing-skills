@@ -325,7 +325,12 @@ def export_part(shape, path: str | Path, *, fmt: str | None = None, do_seat: boo
     out_shape = seat(shape) if do_seat else shape
     p.parent.mkdir(parents=True, exist_ok=True)
     if target == "stl":
+        from .mesh import load_mesh
+
         b.export_stl(out_shape, str(p))
+        mesh = load_mesh(p)
+        if mesh.metadata.get("slivers_removed"):
+            mesh.export(str(p))
     else:
         b.export_step(out_shape, str(p))
     return p

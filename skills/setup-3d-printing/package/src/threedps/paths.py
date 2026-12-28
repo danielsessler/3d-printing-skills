@@ -91,6 +91,7 @@ def default_config() -> dict[str, Any]:
             "name": None,
             "bed_mm": [220.0, 220.0, 250.0],
             "nozzle_mm": 0.4,
+            "enclosed": None,
             "calibrated": False,
         },
         "slicer": {
