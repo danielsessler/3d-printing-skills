@@ -28,7 +28,12 @@ _HEADER = 58
 _CAPTION = 50
 _SUPERSAMPLE = 2
 _CHANGED_MM = 0.05
-_VIEWS = (("from above", np.array([1.0, -1.2, 0.9])), ("from below", np.array([1.0, -1.2, -0.9])))
+_VIEWS = (
+    ("from above", np.array([1.0, -1.2, 0.9])),
+    ("from below", np.array([1.0, -1.2, -0.9])),
+    ("opposite side, from above", np.array([-1.0, 1.2, 0.9])),
+    ("opposite side, from below", np.array([-1.0, 1.2, -0.9])),
+)
 _BACKGROUND = (247, 248, 250)
 _GREY, _RED, _BLUE = (205, 209, 216), (229, 72, 77), (62, 132, 246)
 _PIECES = ((132, 190, 140), (232, 178, 96), (172, 146, 220), (120, 188, 205))
