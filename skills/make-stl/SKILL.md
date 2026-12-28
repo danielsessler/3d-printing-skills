@@ -31,6 +31,7 @@ Questions that matter (map to `brief.json` fields):
 - **Printer/nozzle/material?** → `printer`, `nozzle_mm`, `layer_height_mm`, `material` (or omit to get the use-case recommendation). Use `3dps presets --json` for the material/use-case table; if the user has no preference, recommend from the use-case preset.
 - **Supports OK?** → `supports_allowed` (default false; avoid supports by design).
 - **Material/time/cost budget?** → `max_material_g`, `max_time_min`, `max_cost` (also set `material_cost_per_g` or config `defaults.price_per_g`, otherwise cost budget is unverified/CAUTION), `efficiency_priority` (`strength_per_gram`, `balanced`, `material`, `time`), `coupon_requested` (coupon material/time counts toward the job budget; sliced actual when a slicer is available).
+- **Minimum material / cut-outs?** Ask explicitly: *"Do you want minimum material? If yes, what cut-out shape should I use: organic (Voronoi), hexagonal, circle, or square?"* Set `minimize_material: true` and `cutout_shape` (default recommendation: `organic` Voronoi-style; aliases like `hexagonal`/`voronoi` are accepted and normalized). If no, leave `minimize_material: false`. When yes, use cut-outs where possible with a **stability bias** (sturdier rather than barely strong) and keep the use-case strength floors.
 - **Safety category?** → `safety_category` (`none`, `food`, `child`, `medical`, `mains`, `pressure`, `overhead`, `safety-critical`). If non-none or a gated use case, tell the user clearly that the print cannot be certified and required testing/professional input.
 
 If the user has no use case in mind, confirm the preset you are assuming (e.g. `household`), because it sets wall/infill/orientation floors.
@@ -54,6 +55,12 @@ Rules of thumb (details and numbers in `references/design-rules.md` and `referen
 - **Fits**: default 0.2 mm per side clearance for sliding/removable fits; holes for M3 ≈ 3.4 mm; use `clearances` in the brief and print a test coupon when uncertain. Never assume a joint's intent — it is declared by the user.
 - **Material choice**: match environment (UV → ASA/PETG, not PLA in sun; heat → ABS/ASA/PA/PC; tough/rough → PETG/ASA; flex → TPU). Check `3dps presets --json`.
 - **Material saving**: prefer shell + infill over solid blocks; avoid supports via geometry; keep walls at the use-case floor (not below); hollow/tray where appropriate; split oversized or overhang-heavy parts; use a small test coupon instead of reprinting the whole part blindly. Always show the trade-off ("saves X g/time, reduces Y") rather than silently weakening the part.
+- **If `minimize_material` is true — symmetric cut-outs with stability bias**: after the base solid is correct, add cellular cut-outs where possible using `3dps lighten` (or `threedps.lightweight.lighten_stl` inside `part.py` so it stays reproducible):
+  - Ask/use the user's chosen `cutout_shape`: `organic` (Voronoi), `hexagon`, `circle` or `square`; default `organic`. Patterns mirror across the footprint's centre axes when it is symmetric ("auto" symmetry); keep that symmetry when possible.
+  - **Sturdier over lighter**: default axis Z (vertical holes = support-free for FDM); solid border (`--margin-mm`, default ≥2.5 mm), struts ≥2.4 mm (higher for sturdy use cases), removal target ~20% for `dirty-workshop`/`mechanical-load`/`outdoor`/`child-toy`/`food-contact` else ~25%, hard cap 30%/35% max (never >60%; explicit override only with user consent). These defaults are derived automatically when `--brief brief.json` is passed.
+  - Place cut-outs only in bulky solid regions — **never** through load-bearing necks, screw bosses/holes, mating/sealing faces, threads, fits, cosmetic faces or thin walls; keep the solid border and struts. If the part has such features, keep cut-outs away manually or reduce the target/skip lightweighting.
+  - Slicers have **no Voronoi infill pattern**; `lighten` cuts geometry, while normal sparse infill (gyroid is isotropic and closest in spirit) still applies. Do not claim a Voronoi infill setting.
+  - **Prove the saving**: verify both the baseline STL and the lightened STL (`3dps verify ... --brief ...`), compare material/time (sliced when available) and verdicts; keep the lightened version only if it reduces material/time and does **not** lower the verdict or lose the strength margin (same use-case floors, no new thin-wall/overhang failures). If the lightened part is not clearly better, keep the sturdier baseline or try another shape/fewer cut-outs. Never reduce walls/infill below floors to force savings.
 - **High-risk uses** (food, child, medical, mains, pressure, overhead, safety-critical): still model/verify geometry if asked, but do not claim safety; state certification limits. The safety gate is a ceiling that caps the verdict at CAUTION, never a passing grade.
 
 Useful helpers (from `threedps.helpers`): `box`, `cylinder`, `tube`, `hole`, `clearance_hole`, `teardrop_hole`, `tray`, `tray_lid`, `bracket_plate`, `l_bracket`, `at`, `seat`, `bounding_box_mm`, `export_part`, `check_export`. See `references/build123d-cookbook.md`.
@@ -83,8 +90,9 @@ Always ask first, because it adds assembly work and a seam. Offer **screws** (st
   ```bash
   <venv>/bin/3dps mesh transform in.stl -o out.stl --scale 1.0 --rotate 0,0,90 --orient 0
   <venv>/bin/3dps mesh boolean base.stl cutter.stl -o out.stl --op difference
+  <venv>/bin/3dps lighten base.stl -o light.stl --brief brief.json --shape organic
   ```
-  (manifold3d CSG, guaranteed-manifold; input untouched). If the source CAD exists, change the source instead.
+  (manifold3d CSG, guaranteed-manifold; input untouched; `lighten` refuses to overwrite its input). If the source CAD exists, change the source instead; for lightweighting call `lighten_stl` from `part.py` after exporting a base STL so the job stays reproducible.
 
 ## 4. Export
 

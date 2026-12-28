@@ -8,7 +8,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .data import normalize_material_key, resolve_use_case, use_case_info
+from .data import normalize_cutout_shape, normalize_material_key, resolve_use_case, use_case_info
 
 ENVIRONMENTS = ["indoor", "outdoor", "wet", "chemical", "dishwasher", "hot"]
 LOADS = ["none", "light", "static", "dynamic", "impact"]
@@ -58,6 +58,8 @@ DEFAULT_BRIEF: dict[str, Any] = {
     "max_time_min": None,
     "max_cost": None,
     "efficiency_priority": None,
+    "minimize_material": False,
+    "cutout_shape": "organic",
     "slicer": "auto",
     "bed_mm": None,
     "coupon_requested": False,
@@ -273,6 +275,11 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
 
     data["supports_allowed"] = _parse_bool(data.get("supports_allowed", False), "supports_allowed")
     data["coupon_requested"] = _parse_bool(data.get("coupon_requested", False), "coupon_requested")
+    data["minimize_material"] = _parse_bool(data.get("minimize_material", False), "minimize_material")
+    try:
+        data["cutout_shape"] = normalize_cutout_shape(data.get("cutout_shape"))
+    except ValueError as exc:
+        raise BriefError(str(exc)) from exc
 
     bed = data.get("bed_mm")
     if bed is not None:
