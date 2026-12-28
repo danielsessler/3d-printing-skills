@@ -24,9 +24,11 @@ A safety gate always prevents READY and adds a `gate` finding. Unreadable files 
 ## Use-case / material rules
 
 - Material recommendation from preset order if brief has none (marked auto-selected); non-preferred material → warning.
-- UV check for `outdoor`; heat check against `max_service_temp_c` or an assumed 65 °C minimum for `hot`/`dishwasher` (error above heat deflection, warning within 10 °C); `wet` PLA warning; `chemical` PLA/ABS warning; high-impact preset + low-impact material → warning.
-- Load: `load_direction == z` → warning (cross-layer weakness); unknown → note + coupon.
-- Fit clearances: `brief.clearances` entries `{name, kind, measured_mm}` compared against heuristic per-side ranges (press 0–0.05, snug 0.05–0.15, removable 0.15–0.30, sliding 0.20–0.40, rotating 0.25–0.50 mm) or calibrated `clearance_mm[kind] ±0.05`. Below → error; above → warning; declared fit without measured value → warning + coupon.
+- UV check for `outdoor` (PLA/ABS error, PC warning); heat check against `max_service_temp_c` or an assumed 65 °C minimum for `hot`/`dishwasher` (error above heat deflection, warning within 10 °C); `wet` PLA warning; `chemical` PLA/ABS warning; high-impact preset + low-impact material → warning.
+- Material omitted: workshop default if it suits the part, otherwise the recommendation plus `MAT-008` warning.
+- Load: `load_direction == z` → `LOAD-001` warning (cross-layer weakness); unknown → `LOAD-002` warning + coupon; `mechanical-load` with load `none` → `LOAD-003` warning.
+- `moving_parts` without a sliding/rotating clearance → `MOVE-001` warning. `cosmetic_priority: high` with supports → `COS-001` warning.
+- Fit clearances: `brief.clearances` entries `{name, kind, designed_mm, measured_mm}` (modelled gap, caliper reading) compared against heuristic per-side ranges (press 0–0.05, snug 0.05–0.15, removable 0.15–0.30, sliding 0.20–0.40, rotating 0.25–0.50 mm) or calibrated `clearance_mm[kind] ±0.05`. Below → error; above → warning; no value → warning + coupon. A designed gap in range still warns until calibrated; designed plus measured in range counts as confirmed.
 - Bodies: `brief.bodies` declared and different from measured → error; multiple bodies undeclared → warning; intentional print-in-place should declare `bodies`.
 - Safety gate as above.
 
@@ -43,10 +45,11 @@ A safety gate always prevents READY and adds a `gate` finding. Unreadable files 
 
 ## Material-saving report
 
+- Several files in one `verify` are pieces of one job: each is checked without budgets, then the totals (sliced only if all were sliced) are compared with the shared budget. The coupon is counted once.
 - Heuristic: shell (area × wall thickness × 0.9, capped at volume) + infill% × remaining volume; density × volume; support volume from non-bridge overhang; purge 0 for single material; coupon cost from the actual generated coupon geometry with supports excluded (or sliced coupon when slicing is available). Effective throughput 5 mm³/s for time. Typically ±20–30% vs slice. Whole-job total = per-unit × quantity + coupon.
 - Sliced totals: report keeps per-copy grams/time (`total_g`, `time_min`) and adds `per_copy_*`, `job_total_g`, `job_time_min` = per-copy × quantity + coupon. Budgets are always checked on whole-job totals: sliced over → error; heuristic over → warning; sliced missing grams/time → warning, never treated as within budget. Cost requires `material_cost_per_g` (brief) or config `defaults.price_per_g`; without a price `BUD-003` warning caps at CAUTION.
 - Savings tips are generated from actual facts and stay at/above floors: support cost and an orientation candidate that reduces overhang, walls above minimum when priority is material/time, material mismatch. Infill is never suggested below the preset floor.
-- When `brief.minimize_material` is true, the report records `minimize_material` and `cutout_shape` and suggests symmetric geometric cut-outs with `3dps lighten ... --brief ... --shape <shape>` (Z vertical holes, solid border/struts, target ~20–25% and hard cap ~30–35%; sturdier bias). Slicers have no Voronoi infill pattern; gyroid remains the closest isotropic sparse infill. Verify baseline and lightened STLs and keep the lightened one only if material/time improves without lowering the verdict. For large reductions, `--style skeleton` opens all cells into an organic rib network (defaults ~50% target, 65% cap, thicker struts); this is heuristic topology-lightweighting, not FEA topology optimization.
+- When `brief.minimize_material` is true, the report records `minimize_material` and `cutout_shape` and suggests symmetric geometric cut-outs for wide, thin sections (`lighten` keeps the solid part below 10% estimated saving) with `3dps lighten ... --brief ... --shape <shape>` (Z vertical holes, solid border/struts, target ~20–25% and hard cap ~30–35%; sturdier bias). Slicers have no Voronoi infill pattern; gyroid remains the closest isotropic sparse infill. Verify baseline and lightened STLs and keep the lightened one only if material/time improves without lowering the verdict. For large reductions, `--style skeleton` opens all cells into an organic rib network (defaults ~50% target, 65% cap, thicker struts); this is heuristic topology-lightweighting, not FEA topology optimization.
 
 ## Changes between runs
 

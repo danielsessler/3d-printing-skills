@@ -22,7 +22,7 @@ def test_coupon_generation(tmp_path):
     mesh = load_mesh(out)
     a = analyze_mesh(mesh, bed_mm=[256, 256, 250], overhang_limit_deg=45)
     assert a["watertight"] is True
-    assert a["body_count"] == 1
+    assert a["body_count"] == 2  # plate + loose fit peg
     assert a["floating_components"] == 0
     assert a["overhang"]["area_mm2"] > 0  # intentional overhang test fins
 
@@ -49,17 +49,16 @@ def test_record_calibration_roundtrip():
         material="petg",
         use_case="household",
     )
-    assert updated["calibration"]["clearance_mm"]["snug"] == 0.18
-    assert updated["calibration"]["shrinkage_pct"] == 0.2
-    assert updated["calibration"]["max_overhang_deg"] == 50
-    assert updated["calibration"]["flow_multiplier"] == 0.98
+    profile = {"clearance_mm": {"snug": 0.18}, "shrinkage_pct": 0.2, "max_overhang_deg": 50, "flow_multiplier": 0.98}
+    assert updated["calibration"]["profiles"] == {"petg@0.4": profile}
+    assert updated["calibration"]["max_overhang_deg"] is None  # nothing shared with other materials
     assert len(updated["calibration"]["measurements"]) == 1
     assert cfg["calibration"]["clearance_mm"] == {}  # original not mutated
     # save/load through config dir
     p = pths.save_config(updated)
     assert p.exists()
     loaded = pths.load_config()
-    assert loaded["calibration"]["clearance_mm"]["snug"] == 0.18
+    assert loaded["calibration"]["profiles"]["petg@0.4"] == profile
 
 
 def test_calibration_clearance_overrides_fit_range(fixtures):

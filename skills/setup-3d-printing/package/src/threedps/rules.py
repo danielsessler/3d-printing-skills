@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .brief import normalize_material
-from .data import material_info, materials, use_case_info
+from .brief import calibration_for, normalize_material
+from .data import material_info, materials, recommend_material, service_temp_c, use_case_info, uv_severity
 
 TIER_FAIL = "FAIL"
 TIER_CAUTION = "CAUTION — TEST FIRST"
@@ -73,12 +73,19 @@ def _finding(
     )
 
 
-def _effective_material(brief: dict[str, Any], preset: dict[str, Any]) -> tuple[str, bool]:
+def wall_count(brief: dict[str, Any], preset: dict[str, Any]) -> int:
+    """Perimeters to print with: recommended, or the floor when material/time comes first."""
+    minimum = int(preset.get("min_perimeters", 1))
+    if brief.get("efficiency_priority") in {"material", "time"}:
+        return minimum
+    return max(int(preset.get("recommended_perimeters", minimum)), minimum)
+
+
+def _effective_material(brief: dict[str, Any]) -> tuple[str, bool]:
     """Return (material key, chosen_automatically)."""
     if brief.get("material"):
         return brief["material"], False
-    prefs = preset.get("material_preferences") or ["pla"]
-    return prefs[0], True
+    return recommend_material(brief), True
 
 
 def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: list[dict[str, Any]]) -> bool:
@@ -98,62 +105,68 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
             continue
         name = entry.get("name") or f"fit {idx + 1}"
         kind = str(entry.get("kind") or "").lower()
-        measured = entry.get("measured_mm")
-        if kind in FIT_TOLERANCES_MM and isinstance(measured, (int, float)):
-            low, high = FIT_TOLERANCES_MM[kind]
-            calibrated = isinstance(cal_clear.get(kind), (int, float))
-            if calibrated:
-                target = float(cal_clear[kind])
-                low, high = max(0.0, target - 0.05), target + 0.05
-            if measured < low:
-                _finding(
-                    findings,
-                    fid=f"FIT-{idx}",
-                    severity="error",
-                    category="fits",
-                    message=f"{name}: measured per-side clearance {measured:.2f} mm is below the {kind} range ({low:.2f}–{high:.2f} mm).",
-                    fix=f"Increase the gap to about {low:.2f}–{high:.2f} mm per side, or print a test coupon.",
-                )
-                coupon = True
-            elif measured > high:
-                _finding(
-                    findings,
-                    fid=f"FIT-{idx}",
-                    severity="warning",
-                    category="fits",
-                    message=f"{name}: measured per-side clearance {measured:.2f} mm is looser than the {kind} range ({low:.2f}–{high:.2f} mm).",
-                    fix=f"Tighten to about {low:.2f}–{high:.2f} mm per side if the fit matters.",
-                )
-            elif not calibrated:
-                _finding(
-                    findings,
-                    fid=f"FIT-{idx}-CAL",
-                    severity="warning",
-                    category="fits",
-                    message=f"{name}: measured per-side clearance {measured:.2f} mm is inside the heuristic {kind} range ({low:.2f}–{high:.2f} mm), but this printer/material is not calibrated.",
-                    fix="Print a test coupon to confirm the fit; record it with `3dps calibrate record --clearance-kind "
-                    + kind
-                    + " --measured-mm <value>`.",
-                )
-                coupon = True
-        elif kind in {"press", "snug", "removable", "sliding", "rotating"} and not isinstance(measured, (int, float)):
-            _finding(
-                findings,
-                fid=f"FIT-{idx}",
-                severity="warning",
-                category="fits",
-                message=f"{name}: {kind} fit declared but no measured clearance was provided.",
-                fix="Measure the per-side clearance and add measured_mm to the brief; print a test coupon when unsure.",
-            )
-            coupon = True
-        else:
+        designed, measured = entry.get("designed_mm"), entry.get("measured_mm")
+        # Older briefs only have measured_mm and used it for the modelled gap too.
+        confirmed = designed is not None and measured is not None
+        value = measured if measured is not None else designed
+        label = "measured" if measured is not None else "designed"
+        if kind not in FIT_TOLERANCES_MM:
             _finding(
                 findings,
                 fid=f"FIT-{idx}",
                 severity="info",
                 category="fits",
-                message=f"{name}: clearance recorded without a recognised fit check (kind={kind!r}, measured={measured!r}).",
+                message=f"{name}: clearance recorded without a recognised fit check (kind={kind!r}, {label}={value!r}).",
             )
+            continue
+        if value is None:
+            _finding(
+                findings,
+                fid=f"FIT-{idx}",
+                severity="warning",
+                category="fits",
+                message=f"{name}: {kind} fit declared but no clearance was provided.",
+                fix="Add the modelled per-side gap as designed_mm; print a test coupon when unsure.",
+            )
+            coupon = True
+            continue
+        low, high = FIT_TOLERANCES_MM[kind]
+        # Coupon calibration maps modelled gaps to fits, so it does not apply to a caliper reading.
+        calibrated = isinstance(cal_clear.get(kind), (int, float)) and not confirmed
+        if calibrated:
+            target = float(cal_clear[kind])
+            low, high = max(0.0, target - 0.05), target + 0.05
+        if value < low - 1e-9:
+            _finding(
+                findings,
+                fid=f"FIT-{idx}",
+                severity="error",
+                category="fits",
+                message=f"{name}: {label} per-side clearance {value:.2f} mm is below the {kind} range ({low:.2f}–{high:.2f} mm).",
+                fix=f"Increase the gap to about {low:.2f}–{high:.2f} mm per side, or print a test coupon.",
+            )
+            coupon = True
+        elif value > high + 1e-9:
+            _finding(
+                findings,
+                fid=f"FIT-{idx}",
+                severity="warning",
+                category="fits",
+                message=f"{name}: {label} per-side clearance {value:.2f} mm is looser than the {kind} range ({low:.2f}–{high:.2f} mm).",
+                fix=f"Tighten to about {low:.2f}–{high:.2f} mm per side if the fit matters.",
+            )
+        elif not calibrated and not confirmed:
+            _finding(
+                findings,
+                fid=f"FIT-{idx}-CAL",
+                severity="warning",
+                category="fits",
+                message=f"{name}: {label} per-side clearance {value:.2f} mm is inside the heuristic {kind} range ({low:.2f}–{high:.2f} mm), but this printer/material is not calibrated.",
+                fix="Print a test coupon and record the socket that fits with `3dps calibrate record --clearance-kind "
+                + kind
+                + " --clearance-mm <value> --material <material>`.",
+            )
+            coupon = True
     return coupon
 
 
@@ -258,12 +271,11 @@ def _savings_tips(
         shape = brief.get("cutout_shape", "organic")
         tips.insert(
             0,
-            f"Material minimization requested (cut-out shape: {shape}): if bulky solid regions remain, add symmetrical "
+            f"Material minimization requested (cut-out shape: {shape}): wide, thin plates can save plastic with symmetrical "
             f"cut-outs with `3dps lighten <part.stl> -o <light.stl> --brief <brief.json> --shape {shape}` "
-            "(solid border and struts preserved; default removal target ~20–25% with a hard cap ~30–35%). For a "
-            "much lighter, topology-like organic rib network (Inspir3D-style), use `--style skeleton` with a higher "
-            "target (~45–55%, cap ~60–65%) — heuristic only, not FEA optimisation. Keep the sturdier result unless the "
-            "lightened part lowers material/time without lowering the verdict; re-verify both baseline and lightened STL.",
+            "(`--style skeleton` opens more, heuristic only, not FEA). Thick parts are mostly sparse infill, so new "
+            "hole walls often cost more than they save: the tool keeps the solid part when there is no clear net saving. "
+            "Verify both versions and keep the lightened one only if material/time drops without lowering the verdict.",
         )
     if not tips:
         tips.append("No obvious material savings: geometry and supports are already near the use-case minimums.")
@@ -282,16 +294,14 @@ def evaluate(
     if slice_result is not None and slice_result.get("available") is False:
         slice_result = None
     preset = use_case_info(brief["use_case"])
-    material_key, auto_material = _effective_material(brief, preset)
+    material_key, auto_material = _effective_material(brief)
     try:
         material_key = normalize_material(material_key) or "pla"
     except Exception:
         material_key = "pla" if not material_info(material_key) else material_key
-    if auto_material:
-        material_key = (preset.get("material_preferences") or ["pla"])[0]
     material = material_info(material_key) or materials()["pla"]
     calibration = _merge_calibration(
-        (config.get("calibration") if isinstance(config.get("calibration"), dict) else {}),
+        calibration_for(config.get("calibration"), material_key, float(brief.get("nozzle_mm") or 0.4)),
         brief.get("calibration_overrides") or {},
     )
 
@@ -310,6 +320,16 @@ def evaluate(
             message=f"No material specified; recommended {material['name']} ({material_key}) for {brief['use_case']}.",
             fix="Set brief.material once you know which filament you will load.",
         )
+    unsuitable = brief.get("_unsuitable_default_material")
+    if auto_material and unsuitable:
+        _finding(
+            findings,
+            fid="MAT-008",
+            severity="warning",
+            category="material",
+            message=f"The workshop default {materials()[unsuitable]['name']} does not suit this {brief['use_case']} part; checked with {material['name']} instead.",
+            fix=f"Load {material_key} and set brief.material={material_key}, or set brief.material={unsuitable} to check the default anyway.",
+        )
     prefs = preset.get("material_preferences") or []
     if prefs and material_key not in prefs:
         _finding(
@@ -322,22 +342,18 @@ def evaluate(
         )
     env = brief.get("environment", "indoor")
     if env == "outdoor" or preset.get("requires_uv_resistance"):
-        if material.get("uv_resistance") in {"low", "low_medium"}:
+        uv = uv_severity(material)
+        if uv:
             _finding(
                 findings,
                 fid="MAT-002",
-                severity="error",
+                severity=uv,
                 category="material",
-                message=f"{material['name']} has {material.get('uv_resistance')} UV resistance and is a poor fit for sustained outdoor use.",
+                message=f"{material['name']} has {str(material.get('uv_resistance')).replace('_', '-')} UV resistance and is a poor fit for sustained outdoor use.",
                 fix="Choose ASA (best UV/heat), or PETG for milder outdoor use; avoid PLA in sun/heat.",
             )
-    service_t: float | None = None
-    assumed_service = False
-    if brief.get("max_service_temp_c"):
-        service_t = float(brief["max_service_temp_c"])
-    elif env in {"hot", "dishwasher"}:
-        service_t = 65.0
-        assumed_service = True
+    service_t = service_temp_c(brief)
+    assumed_service = brief.get("max_service_temp_c") is None
     if service_t is not None:
         hd = float(material.get("heat_deflection_c", 55))
         source = "assumed minimum service temperature" if assumed_service else "service temperature"
@@ -403,12 +419,21 @@ def evaluate(
             _finding(
                 findings,
                 fid="LOAD-002",
-                severity="info",
+                severity="warning",
                 category="strength",
                 message="Load declared but load direction is unknown; orientation could not be checked against layer lines.",
                 fix="Declare load_direction (xy or z); prefer xy. Physical load test required for structural parts.",
             )
             coupon_recommended = True
+    elif brief["use_case"] == "mechanical-load" and brief.get("load") == "none":
+        _finding(
+            findings,
+            fid="LOAD-003",
+            severity="warning",
+            category="strength",
+            message="The use case is mechanical-load but no load is declared, so strength across layer lines was not considered.",
+            fix="Set brief.load (light, static, dynamic or impact) and brief.load_direction, or choose a use case without load.",
+        )
     if safety_gate or safety_cat != "none":
         cats = [safety_cat] if safety_cat != "none" else []
         if preset.get("safety_gate"):
@@ -566,6 +591,16 @@ def evaluate(
                 fix=o_fix + " Or confirm supports by setting brief.supports_allowed=true (material/time cost will be counted).",
                 location=overhang.get("spots", [])[:3],
             )
+        if supports_allowed and brief.get("cosmetic_priority") == "high":
+            _finding(
+                findings,
+                fid="COS-001",
+                severity="warning",
+                category="supports",
+                message="Appearance has high priority, but supports leave marks on the faces they touch.",
+                fix="Turn the supported faces to a hidden side, split the part, or remove the overhang.",
+                location=overhang.get("spots", [])[:3],
+            )
     bridges = overhang.get("bridges") or []
     if bridges:
         max_bridge = float(overhang.get("max_bridge_mm") or DEFAULT_MAX_BRIDGE_MM)
@@ -640,6 +675,17 @@ def evaluate(
     # 5. Fits
     if _fit_findings(brief, calibration, findings):
         coupon_recommended = True
+    moving_fits = [c for c in brief.get("clearances") or [] if c.get("kind") in {"sliding", "rotating"}]
+    if brief.get("moving_parts") and not moving_fits:
+        _finding(
+            findings,
+            fid="MOVE-001",
+            severity="warning",
+            category="fits",
+            message="Moving parts are declared without a sliding or rotating clearance, so their fit was not checked.",
+            fix="Add the joint to brief.clearances with kind sliding or rotating and its designed_mm.",
+        )
+        coupon_recommended = True
 
     # 6. printlint cross-check
     printlint_summary = None
@@ -708,10 +754,7 @@ def evaluate(
                 )
 
     # 7. Material settings + estimate
-    perimeters = int(preset.get("recommended_perimeters", preset.get("min_perimeters", 2)))
-    if brief.get("efficiency_priority") in {"material", "time"}:
-        perimeters = int(preset.get("min_perimeters", perimeters))
-    perimeters = max(perimeters, int(preset.get("min_perimeters", 1)))
+    perimeters = wall_count(brief, preset)
     infill_pct = float(preset.get("infill_pct", 15))
     nozzle = float(brief.get("nozzle_mm", 0.4))
     quantity = int(brief.get("quantity", 1))
@@ -1008,8 +1051,8 @@ def evaluate(
         coupon_reasons.append("Fit, strength, heat or thin-wall uncertainty detected; a small test coupon is cheaper than a failed full print.")
     if not calibration.get("clearance_mm") and brief.get("use_case") in {"dirty-workshop", "mechanical-load", "food-contact", "child-toy"}:
         coupon_reasons.append("No calibrated fits recorded for this printer/material.")
-    if brief.get("use_case") in {"dirty-workshop", "mechanical-load"} and not slice_result and not calibration.get("measurements"):
-        coupon_reasons.append("No physical calibration or slice measurements exist for this material/use case yet.")
+    if brief.get("use_case") in {"dirty-workshop", "mechanical-load"} and not slice_result and not calibration.get("clearance_mm"):
+        coupon_reasons.append("No fit calibration or slice measurements exist for this material/use case yet.")
     if brief.get("clearances") and not calibration.get("clearance_mm"):
         coupon_reasons.append("Clearances are declared but printer calibration is unknown.")
 

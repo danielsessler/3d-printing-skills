@@ -22,7 +22,7 @@ npx skills add danielsessler/3d-printing-skills
 
 Or copy `skills/<name>/` into your agent's skills folder (for this environment: `~/.agents/skills/`).
 
-Then ask the agent to run **setup-3d-printing** (or run it yourself):
+Then ask the agent to run **setup-3d-printing** (or run it yourself). Run it again after updating the skills, so the installed engine matches:
 
 ```bash
 python3 skills/setup-3d-printing/scripts/setup.py
@@ -50,7 +50,7 @@ New parts and existing-part revisions go through two explicit user approval gate
 2. **Quick-draft approval** — after spec approval, the agent shows a fast, deliberately rough visual of how the final part could look, clearly labelled **DRAFT — NOT VERIFIED** (no full verification, slicing, verdict or material/time claims) and waits for approval. A rough scratch mesh is allowed only in a draft location, not as `part.stl`.
 3. **Final build and verify** — only after draft approval does the agent build the real parametric part, export `part.stl`, run `3dps verify` and report honestly.
 
-If requirements change, the spec gate runs again (followed by a new draft). Revisions use a short delta spec and preview of the change. The full instructions are in [`skills/make-stl/SKILL.md`](skills/make-stl/SKILL.md).
+If requirements change, the spec gate runs again (followed by a new draft). Small changes to existing dimensions need only one approval of a short change note; larger revisions also get a draft. The full instructions are in [`skills/make-stl/SKILL.md`](skills/make-stl/SKILL.md).
 
 ```bash
 # Create a job folder (brief.json + parametric part.py)
@@ -64,6 +64,12 @@ If requirements change, the spec gate runs again (followed by a new draft). Revi
 
 # Static only / no slicing
 3dps verify part.stl --no-slice
+
+# Pieces of a split part: also checks the budget for all pieces together
+3dps verify part_a.stl part_b.stl --brief brief.json
+
+# Picture of a rough draft, without any check
+3dps preview draft.stl
 ```
 
 Each run prints a short summary: verdict, material and time saved since the last and first run, and what can still be improved. When a test cut shows that separate pieces need clearly less support, it suggests splitting the part to screw or glue together.
@@ -92,18 +98,18 @@ Every brief carries use case, environment, load/abuse, safety, printer/nozzle/ma
 
 Both skills run a material-saving pass: avoid supports by geometry, shell+infill instead of solid, classify true bridges vs cantilevers, report estimated/sliced grams (part + supports + purge + coupon) and time, show trade-offs, and **never silently go below the use-case strength floor** (no infill-below-floor tips). Whole-job budgets count quantity × per-copy + coupon; when slicing is available the generated coupon is sliced too. Unmeasured budgets/price cap at CAUTION.
 
-When the user wants minimum material, `make-stl` asks for a cut-out shape (`organic` Voronoi, `hexagon`, `circle`, `square`) and uses `3dps lighten` to add symmetrical cut-outs where the geometry allows — vertical Z holes (support-free), solid border and generous struts, mirrored across symmetry axes when the footprint is symmetric. Moderate reductions (`--style cells`, target ~20–25%, cap ~30–35%) leave isolated holes; larger reductions automatically switch to `--style skeleton` (target ~50%, cap ~65%, larger cells, thicker struts) which opens all cells into an organic branching rib network plus border — the topology-optimised-bracket look. Skeleton is a heuristic geometric rib network, **not FEA/load-case topology optimization**; keep anchors solid and load-test structural parts. It is geometry lightweighting (slicers have no Voronoi infill; gyroid sparse infill still applies). Baseline and lightened STLs are both verified and the sturdier result wins unless material/time genuinely improves without lowering the verdict.
+When the user wants minimum material, `make-stl` asks for a cut-out shape (`organic` Voronoi, `hexagon`, `circle`, `square`) and uses `3dps lighten` to add symmetrical cut-outs to wide, thin sections. Thick parts are mostly sparse infill, so cut-outs there can use more plastic; the tool keeps the solid part unless it estimates at least 10% saved. Cut-outs are vertical Z holes (support-free) with a solid border and generous struts, mirrored across symmetry axes when the footprint is symmetric. Moderate reductions (`--style cells`, target ~20–25%, cap ~30–35%) leave isolated holes; larger reductions automatically switch to `--style skeleton` (target ~50%, cap ~65%, larger cells, thicker struts) which opens all cells into an organic branching rib network plus border — the topology-optimised-bracket look. Skeleton is a heuristic geometric rib network, **not FEA/load-case topology optimization**; keep anchors solid and load-test structural parts. It is geometry lightweighting (slicers have no Voronoi infill; gyroid sparse infill still applies). Baseline and lightened STLs are both verified and the sturdier result wins unless material/time genuinely improves without lowering the verdict.
 
 ### Calibration
 
 ```bash
-3dps coupon     # writes 3dps-output/coupon.stl: clearance holes, wall tabs, bridge, overhang fins
+3dps coupon     # writes 3dps-output/coupon.stl: fit peg and sockets, clearance holes, wall tabs, bridge, overhang fins
 3dps lighten print-jobs/cable-clip/part.stl -o print-jobs/cable-clip/part_light.stl --brief print-jobs/cable-clip/brief.json --shape organic [--style skeleton]
-3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "PETG, 0.4 nozzle"
+3dps calibrate record --material petg --clearance-kind snug --clearance-mm 0.15
 3dps calibrate show
 ```
 
-User calibration overrides built-in heuristics (clearance/overhang; flow multiplier applied when slicing; `shrinkage_pct` recorded for reference only; material/use-case tags are history metadata). Inputs are validated: NaN/bool-string/negative values are rejected.
+User calibration overrides built-in heuristics (clearance/overhang; flow multiplier applied when slicing; `shrinkage_pct` recorded for reference only; values apply per material and nozzle). Inputs are validated: NaN/bool-string/negative values are rejected.
 
 ## Where state lives
 
@@ -137,11 +143,13 @@ tests/                                # pytest + generated synthetic STL fixture
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e skills/setup-3d-printing/package pytest
+uv pip install --python .venv/bin/python -e skills/setup-3d-printing/package pytest pyyaml
 .venv/bin/pytest
 ```
 
 Tests cover mesh measurements, fixtures (good cube, missing face, flipped normal, thin wall, overhang T, floating island, bed overflow, multi-body), use-case/material/safety/budget rules, material estimate, coupons, helpers, previews, CLI, and an optional real-slicer integration test that runs when a slicer is installed.
+
+GitHub Actions runs the tests on every pull request. `evals/run.py` checks agent behaviour with an agent and judge of your choice; see [`evals/README.md`](evals/README.md).
 
 ## Licence
 

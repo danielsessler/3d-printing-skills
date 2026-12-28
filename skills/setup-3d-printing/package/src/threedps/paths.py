@@ -107,6 +107,7 @@ def default_config() -> dict[str, Any]:
             "shrinkage_pct": 0.0,
             "max_overhang_deg": None,
             "flow_multiplier": 1.0,
+            "profiles": {},
             "measurements": [],
         },
         "defaults": {

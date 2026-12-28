@@ -24,7 +24,7 @@ def _build_coupon(include_overhangs: bool = True):
     def T(x, y, z):
         return trimesh.transformations.translation_matrix([x, y, z])
 
-    base_l, base_w, base_h = 100.0, 60.0, 3.0
+    base_l, base_w, base_h = 100.0, 76.0, 3.0
     solids = [
         trimesh.creation.box(extents=(base_l, base_w, base_h), transform=T(base_l / 2, base_w / 2, base_h / 2))
     ]
@@ -72,6 +72,17 @@ def _build_coupon(include_overhangs: bool = True):
             solids.append(wedge)
             overhang_fins.append({"angle_deg": angle, "x0": x0, "tip_x": x0 + L, "height_mm": round(H + base_h, 2)})
 
+    # Loose peg, printed beside the plate, that is tried in each fit socket.
+    peg = {"diameter_mm": 8.0, "height_mm": 14.0, "x": 108.0, "y": 67.0}
+    solids.append(
+        trimesh.creation.cylinder(
+            radius=peg["diameter_mm"] / 2.0, height=peg["height_mm"], sections=96, transform=T(peg["x"], peg["y"], peg["height_mm"] / 2.0)
+        )
+    )
+    fit_sockets = [
+        {"x": 9.0 + i * 13.0, "y": 67.0, "clearance_mm": gap} for i, gap in enumerate([0.0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4])
+    ]
+
     coupon = trimesh.boolean.union(solids, engine="manifold")
     cutters = []
     for hp in hole_positions:
@@ -83,6 +94,15 @@ def _build_coupon(include_overhangs: bool = True):
                 transform=T(hp["x"], hp["y"], base_h / 2.0),
             )
         )
+    for socket in fit_sockets:
+        cutters.append(
+            trimesh.creation.cylinder(
+                radius=peg["diameter_mm"] / 2.0 + socket["clearance_mm"],
+                height=20.0,
+                sections=96,
+                transform=T(socket["x"], socket["y"], base_h / 2.0),
+            )
+        )
     if cutters:
         coupon = trimesh.boolean.difference([coupon] + cutters, engine="manifold")
     coupon.apply_translation([0.0, 0.0, -float(coupon.vertices[:, 2].min())])
@@ -91,15 +111,18 @@ def _build_coupon(include_overhangs: bool = True):
         "wall_tabs": tab_positions,
         "bridge": bridge,
         "overhang_fins": overhang_fins,
+        "fit_peg": peg,
+        "fit_sockets": fit_sockets,
     }
     return coupon, meta
 
 
 def generate_coupon(out_path: str | Path, *, include_overhangs: bool = True, legend: bool = True) -> dict[str, Any]:
-    """Generate a small calibration coupon STL (100 × 60 × ~20 mm).
+    """Generate a small calibration coupon STL (112 × 76 × ~20 mm).
 
     Features:
       * 5 clearance holes (3.0, 3.2, 3.4, 3.6, 4.0 mm) for M3-style clearance checks
+      * loose 8 mm peg and 7 sockets with 0–0.4 mm per-side clearance for fit checks
       * 5 wall-thickness tabs (0.8, 1.2, 1.6, 2.0, 2.4 mm) standing on the plate
       * 8 mm bridge between two posts
       * 4 overhang fins with undersides at 30°, 45°, 60°, 70° from vertical
@@ -120,10 +143,11 @@ def generate_coupon(out_path: str | Path, *, include_overhangs: bool = True, leg
         **meta,
         "instructions": [
             "Print with the intended printer/nozzle/material/process (no supports for the coupon).",
+            "Try the loose peg, top end first, in each socket from the top (per-side clearance left to right: 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4 mm). For each fit kind you need, note the socket that feels right.",
             "Measure the printed clearance-hole diameters with calipers and subtract nominal to estimate diametral shrinkage/clearance.",
             "Check which wall tab is the thinnest that still prints solid; check the bridge underside sag.",
             "Look at the overhang fins: record the steepest angle that prints cleanly (largest angle_deg still acceptable).",
-            "Record results: 3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes '...'",
+            "Record the chosen socket's clearance for that material: 3dps calibrate record --material petg --clearance-kind snug --clearance-mm 0.15",
         ],
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -192,9 +216,16 @@ def record_calibration(
     notes: str | None = None,
     material: str | None = None,
     use_case: str | None = None,
+    nozzle_mm: float | None = None,
 ) -> dict[str, Any]:
-    """Validate and add a calibration measurement to a copy of the config dict."""
+    """Validate and add a calibration measurement to a copy of the config dict.
+
+    Values belong to one material and nozzle, defaulting to the workshop's own.
+    Without any known material they are shared by all materials.
+    """
     from . import paths as pths
+    from .brief import calibration_key
+    from .data import normalize_material_key
 
     provided = any(
         v is not None
@@ -233,8 +264,11 @@ def record_calibration(
             raise ValueError("flow_multiplier must be positive")
     if notes is not None and not isinstance(notes, str):
         raise ValueError("notes must be a string")
-    if material is not None and not isinstance(material, str):
-        raise ValueError("material must be a string")
+    material_key = normalize_material_key(material)
+    if nozzle_mm is not None:
+        nozzle_mm = _finite(nozzle_mm, "nozzle_mm")
+        if nozzle_mm <= 0:
+            raise ValueError("nozzle_mm must be positive")
     if use_case is not None and not isinstance(use_case, str):
         raise ValueError("use_case must be a string")
 
@@ -242,14 +276,22 @@ def record_calibration(
     cal = config.setdefault("calibration", {})
     cal.setdefault("clearance_mm", {})
     cal.setdefault("measurements", [])
+    if material_key is None:
+        material_key = normalize_material_key((config.get("defaults") or {}).get("material"))
+    profile = None
+    target = cal
+    if material_key:
+        nozzle = nozzle_mm or (config.get("printer") or {}).get("nozzle_mm") or 0.4
+        profile = calibration_key(material_key, nozzle)
+        target = cal.setdefault("profiles", {}).setdefault(profile, {})
     if kind and measured is not None:
-        cal["clearance_mm"][kind] = measured
+        target.setdefault("clearance_mm", {})[kind] = measured
     if shrink is not None:
-        cal["shrinkage_pct"] = shrink
+        target["shrinkage_pct"] = shrink
     if overhang is not None:
-        cal["max_overhang_deg"] = overhang
+        target["max_overhang_deg"] = overhang
     if flow is not None:
-        cal["flow_multiplier"] = flow
+        target["flow_multiplier"] = flow
     record = {
         "at": datetime.now(timezone.utc).isoformat(),
         "clearance_kind": kind,
@@ -258,7 +300,8 @@ def record_calibration(
         "max_overhang_deg": overhang,
         "flow_multiplier": flow,
         "notes": notes,
-        "material": material,
+        "material": material_key,
+        "profile": profile,
         "use_case": use_case,
     }
     cal["measurements"].append(record)

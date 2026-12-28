@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import math
 from pathlib import Path
 from typing import Any
 
-from .data import normalize_cutout_shape, normalize_material_key, resolve_use_case, use_case_info
+from .data import (
+    material_suits,
+    normalize_cutout_shape,
+    normalize_material_key,
+    recommend_material,
+    resolve_use_case,
+    use_case_info,
+)
 
 ENVIRONMENTS = ["indoor", "outdoor", "wet", "chemical", "dishwasher", "hot"]
 LOADS = ["none", "light", "static", "dynamic", "impact"]
@@ -68,8 +76,22 @@ DEFAULT_BRIEF: dict[str, Any] = {
 }
 
 
+CLEARANCE_FIELDS = {"name", "kind", "designed_mm", "measured_mm", "notes"}
+CALIBRATION_FIELDS = {"clearance_mm", "max_overhang_deg", "shrinkage_pct", "flow_multiplier"}
+
+
 class BriefError(ValueError):
     """Raised when a brief contains invalid values."""
+
+
+def _reject_unknown(raw: dict[str, Any], known: Any, where: str) -> None:
+    """A misspelled field would silently drop a budget or safety gate, so it is an error."""
+    for key in raw:
+        if key in known or str(key).startswith("_"):
+            continue
+        close = difflib.get_close_matches(str(key), list(known), n=1)
+        hint = f" Did you mean {close[0]!r}?" if close else " Put free-form notes in assumptions."
+        raise BriefError(f"Unknown {where} field {key!r}.{hint}")
 
 
 def _finite_number(value: Any, field: str, *, allow_none: bool = True, positive: bool = False) -> float | None:
@@ -184,6 +206,7 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     if raw is not None:
         if not isinstance(raw, dict):
             raise BriefError("Brief must be a JSON object")
+        _reject_unknown(raw, DEFAULT_BRIEF, "brief")
         for key, value in raw.items():
             if key in {"schema_version"} or str(key).startswith("_"):
                 continue
@@ -298,12 +321,15 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             raise BriefError(f"clearances[{idx}].name must be a string")
         if "kind" in entry and entry["kind"] is not None and not isinstance(entry["kind"], str):
             raise BriefError(f"clearances[{idx}].kind must be a string")
+        _reject_unknown(entry, CLEARANCE_FIELDS, f"clearances[{idx}]")
         clean = dict(entry)
-        if clean.get("measured_mm") is not None:
-            value = _finite_number(clean["measured_mm"], f"clearances[{idx}].measured_mm", allow_none=False)
+        for field in ("designed_mm", "measured_mm"):
+            if clean.get(field) is None:
+                continue
+            value = _finite_number(clean[field], f"clearances[{idx}].{field}", allow_none=False)
             if value < 0:
-                raise BriefError(f"clearances[{idx}].measured_mm cannot be negative")
-            clean["measured_mm"] = value
+                raise BriefError(f"clearances[{idx}].{field} cannot be negative")
+            clean[field] = value
         clean_clearances.append(clean)
     data["clearances"] = clean_clearances
 
@@ -312,6 +338,8 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     assumptions = data.get("assumptions", [])
     if not isinstance(assumptions, list) or any(not isinstance(a, str) for a in assumptions):
         raise BriefError("assumptions must be a list of strings")
+    if isinstance(data.get("calibration_overrides"), dict):
+        _reject_unknown(data["calibration_overrides"], CALIBRATION_FIELDS, "calibration_overrides")
     data["calibration_overrides"] = _validate_calibration(data.get("calibration_overrides", {}), "calibration_overrides")
 
     slicer = data.get("slicer")
@@ -387,6 +415,54 @@ def _valid_bed(value: Any) -> list[float] | None:
     return out
 
 
+def calibration_key(material: str, nozzle_mm: float) -> str:
+    return f"{material}@{float(nozzle_mm):g}"
+
+
+def calibration_for(calibration: Any, material: str, nozzle_mm: float) -> dict[str, Any]:
+    """Calibration that applies to one material and nozzle.
+
+    Shared top-level values apply to every material, unless the measurement that
+    produced them was tagged with a different one (files from before 0.3.0).
+    """
+    cal = calibration if isinstance(calibration, dict) else {}
+    measurements = [m for m in cal.get("measurements") or [] if isinstance(m, dict)]
+
+    def tagged_material(record: dict[str, Any]) -> str | None:
+        try:
+            return normalize_material_key(record.get("material"))
+        except ValueError:
+            return None
+
+    def from_other_material(field: str, value: Any, kind: str | None = None) -> bool:
+        source = next(
+            (
+                m
+                for m in reversed(measurements)
+                if not m.get("profile") and m.get(field) == value and (kind is None or m.get("clearance_kind") == kind)
+            ),
+            None,
+        )
+        tag = tagged_material(source) if source else None
+        return tag is not None and tag != material
+
+    out = _validate_calibration({k: v for k, v in cal.items() if k in CALIBRATION_FIELDS}, "config.calibration")
+    for field in ("max_overhang_deg", "shrinkage_pct", "flow_multiplier"):
+        if field in out and from_other_material(field, out[field]):
+            del out[field]
+    out["clearance_mm"] = {
+        kind: value
+        for kind, value in (out.get("clearance_mm") or {}).items()
+        if not from_other_material("measured_mm", value, kind)
+    }
+    key = calibration_key(material, nozzle_mm)
+    profiles = cal.get("profiles") if isinstance(cal.get("profiles"), dict) else {}
+    profile = _validate_calibration(profiles.get(key), f"config.calibration.profiles.{key}")
+    out["clearance_mm"].update(profile.pop("clearance_mm", {}))
+    out.update(profile)
+    return out
+
+
 def apply_config_defaults(brief: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     """Fill unset fields from the user's workshop config without mutating inputs."""
     merged = copy.deepcopy(brief)
@@ -421,9 +497,13 @@ def apply_config_defaults(brief: dict[str, Any], config: dict[str, Any]) -> dict
         cfg_mat = defaults.get("material")
         if cfg_mat:
             try:
-                merged["material"] = normalize_material(cfg_mat)
+                loaded = normalize_material(cfg_mat)
             except BriefError:
-                pass
+                loaded = None
+            if loaded and material_suits(loaded, merged):
+                merged["material"] = loaded
+            elif loaded:
+                merged["_unsuitable_default_material"] = loaded
     if "material_cost_per_g" not in explicit and merged.get("material_cost_per_g") is None:
         try:
             price = _finite_number(defaults.get("price_per_g"), "config.defaults.price_per_g", positive=True)
@@ -435,8 +515,8 @@ def apply_config_defaults(brief: dict[str, Any], config: dict[str, Any]) -> dict
     if float(merged.get("layer_height_mm", 0.2)) > float(merged.get("nozzle_mm", 0.4)):
         raise BriefError("layer_height_mm cannot exceed nozzle_mm after applying workshop defaults")
 
-    calibration = _validate_calibration(
-        cfg.get("calibration") if isinstance(cfg.get("calibration"), dict) else {}, "config.calibration"
+    calibration = calibration_for(
+        cfg.get("calibration"), merged.get("material") or recommend_material(merged), merged["nozzle_mm"]
     )
     user_overrides = merged.get("calibration_overrides") or {}
     if isinstance(user_overrides, dict):

@@ -815,6 +815,17 @@ def test_configure_validation_rejects_bad_inputs(fake_profile_root, monkeypatch)
     assert res["printer"]["bed_mm"] == [120.0, 100.0, 90.0]
 
 
+def test_reconfigure_keeps_custom_bed_type(fake_profile_root, monkeypatch):
+    import threedps.setup_logic as SL
+
+    monkeypatch.setattr(
+        SL, "detect_slicers",
+        lambda: [{"backend": "bambu-studio", "name": "Fake", "path": "/bin/true", "version": "0", "profile_roots": [str(fake_profile_root)]}],
+    )
+    SL.configure(printer_name="Vendor A", material="pla", bed_type="Cool Plate")
+    assert SL.configure(printer_name="Vendor A", material="petg")["bed_type"] == "Cool Plate"
+
+
 def test_linux_detection_appimage_and_flatpak(monkeypatch, tmp_path):
     import threedps.slicers as S
 
@@ -955,7 +966,7 @@ def test_lighten_shapes_symmetric_and_sturdy(tmp_path, shape):
     out = tmp_path / f"light_{shape}.stl"
     info = voronoi_lighten(
         base, out, shape=shape, target_reduction=0.20, max_reduction=0.30,
-        strut_mm=3.0, margin_mm=3.0, cell_mm=12.0,
+        strut_mm=3.0, margin_mm=3.0, cell_mm=12.0, allow_no_saving=True,
     )
     assert info["cutout_shape"] == shape
     assert info["symmetry_axes"] == ["x", "y"]
@@ -1079,7 +1090,7 @@ def test_lighten_axis_x_roundtrip(tmp_path):
 
     base = _solid_block(tmp_path)
     out = tmp_path / "x.stl"
-    info = voronoi_lighten(base, out, axis="x", shape="square", strut_mm=3, margin_mm=3, cell_mm=6, target_reduction=0.15, max_reduction=0.25)
+    info = voronoi_lighten(base, out, axis="x", shape="square", strut_mm=3, margin_mm=3, cell_mm=6, target_reduction=0.15, max_reduction=0.25, allow_no_saving=True)
     assert info["watertight"] is True
     assert info["removed_fraction"] > 0
     m = load_mesh(out)
@@ -1094,7 +1105,7 @@ def test_lighten_skeleton_style_organic_rib_network(tmp_path, capsys):
     out = tmp_path / "skeleton.stl"
     info = voronoi_lighten(
         base, out, shape="organic", style="auto", target_reduction=0.50, max_reduction=0.65,
-        strut_mm=2.8, margin_mm=3.0, cell_mm=16.0,
+        strut_mm=2.8, margin_mm=3.0, cell_mm=16.0, allow_no_saving=True,
     )
     assert info["style"] == "skeleton"
     assert info["style_requested"] == "auto"
@@ -1129,7 +1140,7 @@ def test_lighten_skeleton_style_organic_rib_network(tmp_path, capsys):
 def test_cli_lighten_skeleton_defaults(tmp_path, capsys):
     base = _solid_block(tmp_path, name="block60.stl", size=(60, 60, 10))
     out = tmp_path / "skel.stl"
-    rc = main(["lighten", str(base), "-o", str(out), "--target-reduction", "0.5", "--json"])
+    rc = main(["lighten", str(base), "-o", str(out), "--target-reduction", "0.5", "--allow-no-saving", "--json"])
     assert rc == 0, capsys.readouterr()
     info = json.loads(capsys.readouterr().out)
     assert info["style"] == "skeleton"

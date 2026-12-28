@@ -43,10 +43,13 @@ Environment variable names must start with a letter (shell limitation), hence `T
   },
   "materials_available": ["abs", "asa", "pa", "pc", "petg", "pla", "tpu"],
   "calibration": {
-    "clearance_mm": {"snug": 0.15},
+    "clearance_mm": {},
     "shrinkage_pct": 0.0,
     "max_overhang_deg": null,
     "flow_multiplier": 1.0,
+    "profiles": {
+      "petg@0.4": {"clearance_mm": {"snug": 0.15}, "max_overhang_deg": 50}
+    },
     "measurements": []
   },
   "defaults": {
@@ -64,7 +67,9 @@ Notes:
 - `printer.bed_mm` is derived from the selected machine preset's `printable_area` and `printable_height` (fallback `[220, 220, 250]`).
 - `slicer.presets` are real preset names from the installed slicer. `slicer.filaments` maps each supported material to a compatible filament preset; `verify` uses it when the brief material changes, or auto-selects another compatible one.
 - `defaults.improvement_mode` is `ask`, `auto`, or `null` (not chosen yet, treated as `ask`). Set it with `3dps setup preferences --improvements ask|auto`.
-- `calibration.*` overrides engine defaults (clearances by fit kind, overhang limit, etc.).
+- `calibration.profiles` holds values per material and nozzle and overrides engine defaults. The values directly under `calibration` are shared by all materials; they are used when no material was known, and in files from older versions.
+- `defaults.material` is used for briefs without a material only when it suits the use case and environment.
+- Running `setup configure` again keeps `slicer.bed_type` unless `--bed-type` is given.
 - No config file yet? `verify` and `make-stl` still work with generic defaults (`[220,220,250]` bed, no slice → max `PASS (static)`).
 
 ## How setup finds things (generic, no hardcoded hardware)

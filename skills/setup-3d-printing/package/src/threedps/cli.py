@@ -251,7 +251,7 @@ def main() -> None:
     #   from threedps.lightweight import lighten_stl
     #   base = Path(__file__).with_name("base.stl"); export_part(build(), base)
     #   lighten_stl(base, out, shape="organic", symmetry="auto")  # see `3dps lighten --help`
-    # Then verify baseline and lightened STL and keep the sturdier winner unless material improves.
+    # It keeps the solid part when cut-outs would not clearly save plastic. Verify both versions.
     info = check_export(out)
     print(json.dumps({
         "stl": str(out),
@@ -266,93 +266,142 @@ if __name__ == "__main__":
 '''
 
 
+def _load_verify_brief(args: argparse.Namespace, model: Path, out_dir: Path) -> tuple[dict[str, Any], bool]:
+    """Brief for one model with command-line overrides, and whether it is new and should be saved."""
+    from .brief import load_brief, normalize_brief
+
+    is_new = False
+    if args.brief:
+        brief = load_brief(args.brief)
+    else:
+        candidates = [model.parent / "brief.json", out_dir / "brief.json"]
+        if not args.out:
+            # Briefs saved by versions that wrote <stem>.verify/ may hold a safety gate.
+            candidates.append(model.parent / f"{model.stem}.verify" / "brief.json")
+        existing = next((c for c in candidates if c.is_file()), None)
+        if existing is not None:
+            brief = load_brief(existing)
+        else:
+            is_new = True
+            raw: dict[str, Any] = {"name": model.stem}
+            if args.use_case:
+                raw["use_case"] = args.use_case
+            if args.material:
+                raw["material"] = args.material
+            if args.printer:
+                raw["printer"] = args.printer
+            brief = normalize_brief(raw)
+            brief["assumptions"] = [
+                "No brief supplied: assumed household/indoor/no load/no material specified; pass --brief or edit brief.json for accurate use-case checks."
+            ]
+    old_use_case = brief.get("use_case")
+    if args.use_case:
+        brief["use_case"] = args.use_case
+        if args.use_case != old_use_case:
+            brief["efficiency_priority"] = None
+    if args.material:
+        brief["material"] = args.material
+    if args.printer:
+        brief["printer"] = args.printer
+    if args.use_case or args.material or args.printer:
+        brief = normalize_brief(brief)
+    return brief, is_new
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     from . import paths as pths
-    from .brief import load_brief, normalize_brief, save_brief
-    from .report import render_summary
+    from .brief import save_brief
+    from .report import BUDGET_FIELDS, combine_pieces, render_combined, render_summary
     from .verify import verify_model
 
     config = pths.load_config()
-    file_path = Path(args.file)
-    if not file_path.is_file():
-        print(f"error: model file not found: {file_path}", file=sys.stderr)
-        return 2
-    resolved_input = file_path.resolve()
-    out_dir = Path(args.out) if args.out else pths.default_output_dir(resolved_input)
-    if out_dir.exists() and not out_dir.is_dir():
-        print(f"error: output path exists and is not a directory: {out_dir}", file=sys.stderr)
-        return 2
-
-    brief_supplied = bool(args.brief)
-    discovered: Path | None = None
-    try:
-        if brief_supplied:
-            brief = load_brief(args.brief)
+    several = len(args.file) > 1
+    jobs: list[tuple[Path, Path, dict[str, Any], bool]] = []
+    for name in args.file:
+        file_path = Path(name)
+        if not file_path.is_file():
+            print(f"error: model file not found: {file_path}", file=sys.stderr)
+            return 2
+        model = file_path.resolve()
+        if args.out:
+            out_dir = Path(args.out) / model.stem if several else Path(args.out)
         else:
-            candidates = [resolved_input.parent / "brief.json", out_dir / "brief.json"]
-            if not args.out:
-                # Briefs saved by versions that wrote <stem>.verify/ may hold a safety gate.
-                candidates.append(resolved_input.parent / f"{resolved_input.stem}.verify" / "brief.json")
-            existing = next((c for c in candidates if c.is_file()), None)
-            if existing is not None:
-                brief = load_brief(existing)
-                discovered = existing
-            else:
-                raw: dict[str, Any] = {"name": resolved_input.stem}
-                if args.use_case:
-                    raw["use_case"] = args.use_case
-                if args.material:
-                    raw["material"] = args.material
-                if args.printer:
-                    raw["printer"] = args.printer
-                brief = normalize_brief(raw)
-                brief["assumptions"] = [
-                    "No brief supplied: assumed household/indoor/no load/no material specified; pass --brief or edit brief.json for accurate use-case checks."
-                ]
-        old_use_case = brief.get("use_case")
-        if args.use_case:
-            brief["use_case"] = args.use_case
-            if args.use_case != old_use_case:
-                brief["efficiency_priority"] = None
-        if args.material:
-            brief["material"] = args.material
-        if args.printer:
-            brief["printer"] = args.printer
-        if args.use_case or args.material or args.printer:
-            brief = normalize_brief(brief)
-    except Exception as exc:
-        print(f"error: {exc}", file=sys.stderr)
+            out_dir = pths.default_output_dir(model)
+        if out_dir.exists() and not out_dir.is_dir():
+            print(f"error: output path exists and is not a directory: {out_dir}", file=sys.stderr)
+            return 2
+        if any(out_dir.resolve() == other.resolve() for _, other, _, _ in jobs):
+            print(f"error: two models would share the output folder {out_dir}; rename one", file=sys.stderr)
+            return 2
+        try:
+            brief, is_new = _load_verify_brief(args, model, out_dir)
+        except Exception as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        jobs.append((model, out_dir, brief, is_new))
+
+    limits = {field: jobs[0][2].get(field) for field in BUDGET_FIELDS}
+    if any({field: brief.get(field) for field in BUDGET_FIELDS} != limits for _, _, brief, _ in jobs):
+        print("error: the pieces have briefs with different budgets; pass one --brief for the whole job", file=sys.stderr)
         return 2
 
-    pths.prepare_output_dir(out_dir)
-    if not brief_supplied and discovered is None:
-        save_brief(brief, out_dir / "brief.json")
+    reports = []
+    for index, (model, out_dir, brief, is_new) in enumerate(jobs):
+        pths.prepare_output_dir(out_dir)
+        if is_new:
+            save_brief(brief, out_dir / "brief.json")
+        if several:
+            # The budget and the one coupon belong to the whole job, not to each piece.
+            brief = {**brief, **dict.fromkeys(BUDGET_FIELDS), "coupon_requested": brief["coupon_requested"] and index == 0}
+        try:
+            reports.append(
+                verify_model(
+                    model,
+                    brief,
+                    config,
+                    out_dir=out_dir,
+                    preview=args.preview,
+                    renders=args.renders,
+                    slice_enabled=not args.no_slice,
+                    slicer_backend=args.slicer,
+                    timeout=args.timeout,
+                )
+            )
+        except Exception as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
 
-    try:
-        report = verify_model(
-            resolved_input,
-            brief,
-            config,
-            out_dir=out_dir,
-            preview=args.preview,
-            renders=args.renders,
-            slice_enabled=not args.no_slice,
-            slicer_backend=args.slicer,
-            timeout=args.timeout,
-        )
-    except Exception as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
-
-    verdict = report["verdict"]
+    combined = combine_pieces(reports, limits) if several else None
     if args.json:
-        _print_json(report)
+        _print_json({"pieces": reports, "combined": combined} if combined else reports[0])
     else:
-        print(render_summary(report, verbose=args.verbose))
+        texts = [render_summary(report, verbose=args.verbose) for report in reports]
+        if combined:
+            texts.append(render_combined(combined))
+        print("\n\n".join(texts))
+    verdict = combined["verdict"] if combined else reports[0]["verdict"]
     if verdict.startswith("FAIL"):
         return 2
     if verdict.startswith("CAUTION"):
         return 1
+    return 0
+
+
+def _cmd_preview(args: argparse.Namespace) -> int:
+    from . import paths as pths
+    from .mesh import load_mesh
+    from .timeline import render_draft
+
+    model = Path(args.file).resolve()
+    if not model.is_file():
+        print(f"error: model file not found: {model}", file=sys.stderr)
+        return 2
+    out_dir = pths.prepare_output_dir(Path(args.out) if args.out else pths.default_output_dir(model))
+    result = render_draft(out_dir, load_mesh(model), args.title or model.stem)
+    if args.json:
+        _print_json(result)
+    else:
+        print(f"DRAFT — NOT VERIFIED: {result['jpg']} (also .svg)")
     return 0
 
 
@@ -373,12 +422,14 @@ def _cmd_coupon(args: argparse.Namespace) -> int:
 def _cmd_lighten(args: argparse.Namespace) -> int:
     from .data import use_case_info
     from .lightweight import voronoi_lighten
+    from .rules import wall_count
 
     brief = None
     if args.brief:
-        from .brief import load_brief
+        from . import paths as pths
+        from .brief import apply_config_defaults, load_brief
 
-        brief = load_brief(args.brief)
+        brief = apply_config_defaults(load_brief(args.brief), pths.load_config())
     shape = args.shape or (brief.get("cutout_shape") if brief else None) or "organic"
     target = args.target_reduction
     max_red = args.max_reduction
@@ -401,6 +452,7 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
             "food-contact",
         }
     else:
+        preset = use_case_info(None)
         min_wall = 1.2
         sturdy = True
     if skeleton_mode:
@@ -445,6 +497,11 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
         symmetry=args.symmetry,
         shape=shape,
         style=style_arg,
+        perimeters=wall_count(brief or {}, preset),
+        infill_pct=float(preset.get("infill_pct", 15)),
+        nozzle_mm=float(brief["nozzle_mm"]) if brief else 0.4,
+        material=(brief.get("material") if brief else None) or "pla",
+        allow_no_saving=args.allow_no_saving,
     )
     if brief is not None:
         info["brief_use_case"] = brief["use_case"]
@@ -468,6 +525,9 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
             f"target={info['target_reduction']:.0%} max={info['max_reduction']:.0%}, "
             f"strut={info['strut_mm']} mm, margin={info['margin_mm']} mm, cell={info['cell_mm']} mm"
         )
+        estimate = info.get("estimated_print")
+        if estimate and info["cutouts_applied"]:
+            print(f"Estimated print: {estimate['baseline_g']:g} g -> {estimate['lightened_g']:g} g; slice both to confirm")
         if info.get("reason"):
             print(f"Note: {info['reason']}")
         for warning in info.get("warnings", []):
@@ -498,6 +558,7 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
         notes=args.notes,
         material=args.material,
         use_case=args.use_case,
+        nozzle_mm=args.nozzle,
     )
     path = pths.save_config(updated)
     result = {"saved": str(path), "calibration": updated["calibration"]}
@@ -597,7 +658,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_init_job)
 
     p = sub.add_parser("verify", help="Verify printability: static checks, use-case rules, optional slicing.")
-    p.add_argument("file", help="STL, 3MF, OBJ, PLY or STEP file")
+    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces of a split part to check their combined budget")
     p.add_argument("--brief", help="print-brief.json path")
     p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, git-ignored)")
     p.add_argument("--preview", action=argparse.BooleanOptionalAction, default=False, help="Also write preview.svg")
@@ -611,6 +672,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true")
     p.add_argument("--verbose", action="store_true")
     p.set_defaults(func=_cmd_verify)
+
+    p = sub.add_parser("preview", help="Draw rough geometry for draft approval, without running any check.")
+    p.add_argument("file", help="STL, 3MF, OBJ, PLY or STEP file")
+    p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, git-ignored)")
+    p.add_argument("--title")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_preview)
 
     p = sub.add_parser("coupon", help="Generate a calibration/test coupon STL.")
     p.add_argument("--out", default="3dps-output/coupon.stl", help="Default: ./3dps-output/coupon.stl (git-ignored)")
@@ -627,7 +695,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--brief", help="print-brief.json; derives sturdier defaults and checks minimize_material")
     p.add_argument("--axis", choices=["x", "y", "z"], default="z", help="Cut-out axis (default z = vertical support-free holes)")
     p.add_argument("--target-reduction", type=float, default=None, help="Target volume reduction fraction, e.g. 0.20")
-    p.add_argument("--max-reduction", type=float, default=None, help="Hard cap on volume reduction fraction (max 0.6)")
+    p.add_argument("--max-reduction", type=float, default=None, help="Hard cap on volume reduction fraction (max 0.75)")
     p.add_argument("--strut-mm", type=float, default=None, help="Minimum strut width between holes (default >=2.4 mm)")
     p.add_argument("--margin-mm", type=float, default=None, help="Solid border kept around the footprint")
     p.add_argument("--cell-mm", type=float, default=None, help="Approximate cell size (default 12 cells, 16 skeleton)")
@@ -640,6 +708,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="cells = isolated cut-outs; skeleton = organic rib network for large reductions (topology-like, heuristic); auto picks skeleton when target > 0.35",
     )
+    p.add_argument("--allow-no-saving", action="store_true", help="Keep the cut-outs for looks even when the print would not use clearly less plastic")
     p.add_argument("--symmetry", choices=["auto", "xy", "x", "y", "none"], default="auto", help="Mirror pattern symmetry when the footprint allows")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_lighten)
@@ -651,12 +720,13 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=_cmd_calibrate)
     q = cal_sub.add_parser("record")
     q.add_argument("--clearance-kind", choices=["press", "snug", "removable", "sliding", "rotating"])
-    q.add_argument("--measured-mm", type=float)
+    q.add_argument("--clearance-mm", "--measured-mm", dest="measured_mm", type=float, help="Per-side clearance of the coupon socket that gives this fit")
     q.add_argument("--shrinkage-pct", type=float)
     q.add_argument("--max-overhang-deg", type=float)
     q.add_argument("--flow-multiplier", type=float)
     q.add_argument("--notes")
-    q.add_argument("--material")
+    q.add_argument("--material", help="Material the values belong to (default: workshop material)")
+    q.add_argument("--nozzle", type=float, help="Nozzle the values belong to (default: workshop nozzle)")
     q.add_argument("--use-case")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=_cmd_calibrate)

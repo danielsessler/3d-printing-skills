@@ -10,13 +10,13 @@ from typing import Any
 
 from . import __version__
 from .brief import apply_config_defaults, normalize_brief
-from .data import material_info, normalize_material_key, use_case_info
+from .data import material_info, normalize_material_key, recommend_material, use_case_info
 from .hollow import suggest_hollow
 from .lint import run_printlint
 from .mesh import analyze_mesh, load_mesh
 from .preview import render_preview_svg
 from .report import REPORT_NAME, build_improvements, compare, load_previous, snapshot
-from .rules import evaluate
+from .rules import evaluate, wall_count
 from .slicers import slice_model
 from .split import suggest_split
 from .timeline import update_timeline
@@ -24,7 +24,7 @@ from .timeline import update_timeline
 
 def _resolve_context(brief: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
     preset = use_case_info(brief["use_case"])
-    material_key = brief.get("material") or (preset.get("material_preferences") or ["pla"])[0]
+    material_key = brief.get("material") or recommend_material(brief)
     try:
         material_key = normalize_material_key(material_key) or "pla"
     except ValueError:
@@ -121,10 +121,7 @@ def verify_model(
         slice_result: dict[str, Any] | None = None
         slice_attempt: dict[str, Any] | None = None
         if slice_enabled:
-            perimeters = int(preset.get("recommended_perimeters", preset.get("min_perimeters", 2)))
-            if effective_brief.get("efficiency_priority") in {"material", "time"}:
-                perimeters = int(preset.get("min_perimeters", perimeters))
-            perimeters = max(perimeters, int(preset.get("min_perimeters", 1)))
+            perimeters = wall_count(effective_brief, preset)
             infill_pct = float(preset.get("infill_pct", 15))
             backend = slicer_backend or effective_brief.get("slicer") or "auto"
             cfg_slicer = config.get("slicer") if isinstance(config.get("slicer"), dict) else {}

@@ -18,6 +18,7 @@ _AUTO_FIXABLE = {
 }
 # These fixes may reorient the part, which changes strength across layers.
 _ORIENTATION_FIXES = {"BED-004", "BED-005", "SUP-001", "SUP-002", "SUP-003", "LINT-P005"}
+BUDGET_FIELDS = ("max_material_g", "max_time_min", "max_cost")
 _SEVERITY_ORDER = {"error": 0, "gate": 1, "warning": 2, "info": 3}
 
 
@@ -275,3 +276,67 @@ def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
         lines.append(f"Preview: {report['preview']}")
     lines.append(f"Details: {report['report_path']}")
     return "\n".join(lines)
+
+
+def combine_pieces(reports: list[dict[str, Any]], limits: dict[str, Any]) -> dict[str, Any]:
+    """Whole-job totals and budget check for a part printed as several pieces."""
+    sliced = [r["material_report"].get("sliced") or {} for r in reports]
+    is_sliced = all(s.get("job_total_g") is not None for s in sliced)
+    if is_sliced:
+        grams = sum(s["job_total_g"] for s in sliced)
+        times = [s.get("job_time_min") for s in sliced]
+    else:
+        estimates = [r["material_report"]["estimated"] for r in reports]
+        grams = sum(e["total_g"] for e in estimates)
+        times = [e["time_min"] for e in estimates]
+    minutes = None if None in times else sum(times)
+    costs = [
+        (s["job_total_g"] if is_sliced else r["material_report"]["estimated"]["total_g"]) * price
+        for r, s in zip(reports, sliced)
+        if (price := r["material_report"]["budget"]["material_cost_per_g"]) is not None
+    ]
+    cost = sum(costs) if len(costs) == len(reports) else None
+
+    problems = []
+    for field, value, unit in (
+        ("max_material_g", grams, " g"),
+        ("max_time_min", minutes, " min"),
+        ("max_cost", cost, ""),
+    ):
+        limit = limits.get(field)
+        if limit is None:
+            continue
+        if value is None:
+            problems.append({"field": field, "severity": "warning", "message": f"{field} of {limit:g}{unit} could not be checked."})
+        elif value > limit:
+            problems.append(
+                {
+                    "field": field,
+                    "severity": "error" if is_sliced else "warning",
+                    "message": f"Over budget: {value:.2f}{unit} for all pieces, limit {limit:g}{unit}.",
+                }
+            )
+    verdicts = [r["verdict"] for r in reports]
+    if any(p["severity"] == "error" for p in problems):
+        verdicts.append("FAIL")
+    elif problems:
+        verdicts.append("CAUTION — TEST FIRST")
+    ranks = ("FAIL", "CAUTION", "PASS", "READY")
+    return {
+        "verdict": min(verdicts, key=lambda v: next(i for i, rank in enumerate(ranks) if v.startswith(rank))),
+        "basis": "sliced" if is_sliced else "estimated",
+        "total_g": round(grams, 2),
+        "time_min": None if minutes is None else round(minutes, 1),
+        "cost": None if cost is None else round(cost, 2),
+        "limits": limits,
+        "problems": problems,
+    }
+
+
+def render_combined(combined: dict[str, Any]) -> str:
+    minutes = "unknown time" if combined["time_min"] is None else f"{combined['time_min']:g} min"
+    lines = [
+        f"All pieces together: {combined['verdict']}",
+        f"Material: {combined['total_g']:g} g, {minutes} [{combined['basis']}]",
+    ]
+    return "\n".join(lines + [f"  {p['message']}" for p in combined["problems"]])

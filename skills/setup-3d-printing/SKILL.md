@@ -102,15 +102,15 @@ Recommend printing a coupon once for a new printer/material (especially fits, ov
 
 ```bash
 <venv>/bin/3dps coupon   # writes ./3dps-output/coupon.stl (git-ignored)
-# after printing and measuring:
-<venv>/bin/3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "..." --material petg
+# after printing, try the loose peg in each socket; record the clearance of the one that fits:
+<venv>/bin/3dps calibrate record --material petg --clearance-kind snug --clearance-mm 0.15
 <venv>/bin/3dps calibrate show
 ```
 
 Calibration values in user config override built-in heuristics in `verify-print`. Notes:
 - `clearance_mm`, `max_overhang_deg` and `flow_multiplier` affect checks/slicing (flow is applied to the filament flow ratio when slicing).
 - `shrinkage_pct` is recorded for reference only; it is not auto-applied to geometry.
-- Values are stored globally in calibration; `--material`/`--use-case` on a measurement are history metadata today. Mention this if precision matters.
+- Values are stored per material and nozzle (`petg@0.4`), defaulting to the workshop material and nozzle, so calibrate each filament separately. Older shared values still apply, except to a material other than the one they were tagged with.
 - Calibration values are range-validated (finite; clearance ≥ 0 mm; overhang in (0, 90]; flow > 0; shrinkage 0–100%) and require at least one value; garbage is rejected.
 
 User config values (nozzle, layer height, bed, default material, price per gram) apply to brief fields that are not explicitly set.
@@ -121,6 +121,7 @@ User config values (nozzle, layer height, bed, default material, price per gram)
 - **No hardcoded hardware** in skills, briefs, or repo defaults. User config is per machine and local.
 - **Local only**: scripts and slicing run locally; nothing is uploaded or sent to a printer.
 - If the configured slicer disappears or config is missing, `verify-print` still works in static mode; re-run this setup to restore `READY (sliced)` capability.
+- After updating the skills, re-run `scripts/setup.py` so the installed `3dps` engine matches them.
 - If `doctor` reports missing dependencies, re-run `scripts/setup.py` to repair the shared venv.
 
 See `references/config-and-profiles.md` and `references/slicers.md` for file locations, config schema and slicer details.

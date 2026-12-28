@@ -121,6 +121,37 @@ def use_case_info(name: str | None) -> dict[str, Any]:
     return copy.deepcopy(_use_cases_raw()["presets"][resolve_use_case(name)])
 
 
+def uv_severity(material: dict[str, Any]) -> str | None:
+    """Finding severity for sustained outdoor use, or None when UV resistance is adequate."""
+    return {"low": "error", "low_medium": "error", "medium_low": "warning"}.get(str(material.get("uv_resistance")))
+
+
+def service_temp_c(brief: dict[str, Any]) -> float | None:
+    """Declared service temperature, or the minimum assumed for hot/dishwasher use."""
+    if brief.get("max_service_temp_c") is not None:
+        return float(brief["max_service_temp_c"])
+    return 65.0 if brief.get("environment") in {"hot", "dishwasher"} else None
+
+
+def material_suits(key: str, brief: dict[str, Any]) -> bool:
+    """Preferred for the use case and not ruled out by the brief's UV or heat exposure."""
+    preset = use_case_info(brief["use_case"])
+    if key not in (preset.get("material_preferences") or ["pla"]):
+        return False
+    material = material_info(key) or {}
+    outdoor = brief.get("environment") == "outdoor" or preset.get("requires_uv_resistance")
+    if outdoor and uv_severity(material) == "error":
+        return False
+    temp = service_temp_c(brief)
+    return temp is None or temp <= float(material.get("heat_deflection_c", 55))
+
+
+def recommend_material(brief: dict[str, Any]) -> str:
+    """First preferred material that survives the brief's environment."""
+    prefs = use_case_info(brief["use_case"]).get("material_preferences") or ["pla"]
+    return next((key for key in prefs if material_suits(key, brief)), prefs[0])
+
+
 def list_presets() -> dict[str, Any]:
     return {
         "use_cases": use_cases(),

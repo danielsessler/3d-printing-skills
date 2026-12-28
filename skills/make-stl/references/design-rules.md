@@ -41,7 +41,7 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 
 ## Geometric lightweighting (when `minimize_material` is true)
 
-When the user asks for minimum material, add **cellular cut-outs** in bulky solid areas — but bias toward stability ("sturdier rather than barely strong"):
+When the user asks for minimum material, try **cellular cut-outs** in wide, thin sections — but bias toward stability ("sturdier rather than barely strong"):
 
 - Ask the user for the cut-out shape: **organic (Voronoi)**, **hexagonal**, **circle** or **square**; default recommendation is organic/Voronoi. Record it in `brief.cutout_shape`; `3dps lighten --brief brief.json` reads it automatically (override with `--shape`).
 - Patterns are mirrored across the footprint's centre axes when the footprint is symmetric (`--symmetry auto`, default); keep symmetry when possible, including when selecting a subset of cells.
@@ -51,7 +51,8 @@ When the user asks for minimum material, add **cellular cut-outs** in bulky soli
   - Axis Z by default: vertical through-holes are support-free for FDM and keep print orientation. X/Y cut-outs are available but can add overhangs/bridging — verify before choosing them.
 - Never cut through load paths, screw bosses/fasteners, mating or sealing faces, threads, bearing/magnet pockets, cosmetic faces, thin walls or functional surfaces. Keep the solid border and generous struts; in doubt reduce the target or keep the baseline. The tool cannot know semantic features, so inspect placement (preview) and verify.
 - Slicers do not have a Voronoi infill pattern; gyroid is the closest isotropic sparse infill and still applies underneath the geometry cut-outs. Do not change preset infill below its floor.
-- **Two styles**: `cells` (isolated holes, default for targets up to ~35%) and `skeleton` (all cells opened, leaving an organic rib network + solid border; auto-selected above 35% target). Skeleton is the right look for large reductions — analogous in spirit to topology-optimised mounts such as Syncros INSPIR3D — with defaults: `organic` shape, larger cells (~16 mm), struts ≥2.8 mm (more for sturdy use cases), border ≥3 mm, target ~50%, hard cap 65% (up to 75% only with explicit user consent). **It is a heuristic rib network, not FEA/load-case topology optimization**: real topology optimisation needs load cases, fixtures and an FEA solver. Keep anchors/bosses/load paths solid and physically load-test structural parts; do not claim Inspir3D-equivalent strength.
+- **Two styles**: `cells` (isolated holes, default for targets up to ~35%) and `skeleton` (all cells opened, leaving an organic rib network + solid border; auto-selected above 35% target). Skeleton is the right look for large volume reductions — analogous in spirit to topology-optimised mounts such as Syncros INSPIR3D — with defaults: `organic` shape, larger cells (~16 mm), struts ≥2.8 mm (more for sturdy use cases), border ≥3 mm, target ~50%, hard cap 65% (up to 75% only with explicit user consent). **It is a heuristic rib network, not FEA/load-case topology optimization**: real topology optimisation needs load cases, fixtures and an FEA solver. Keep anchors/bosses/load paths solid and physically load-test structural parts; do not claim Inspir3D-equivalent strength.
+- **When it saves plastic**: an opening removes sparse infill and skin but adds full-density walls. Sliced 80×80 mm PETG plates with household settings: `skeleton` cut 3 mm from 14.9 to 9.7 g and 5 mm from 18.0 to 15.1 g, but raised 10 mm from 25.5 to 28.5 g and 20 mm from 40.6 to 56.2 g. `cells` helped only at 3 mm, and print time often rose. `lighten` keeps the solid part unless it estimates at least 10% less plastic; `--allow-no-saving` overrides this for looks.
 - `3dps lighten` refuses to overwrite the input and returns removed fraction/cutout counts/symmetry info, style used and adjusted strut if cap-limited. **Always verify baseline and lightened STLs**; keep the lightened part only if material/time genuinely drops without lowering the verdict or introducing thin-wall/overhang problems. Otherwise keep the sturdier baseline or fewer cut-outs / different style.
 
 
@@ -66,7 +67,7 @@ When the user asks for minimum material, add **cellular cut-outs** in bulky soli
   - sliding: 0.20–0.40
   - rotating: 0.25–0.50
 - Standard clearance holes: M3 → 3.4 mm, M4 → 4.5 mm, M5 → 5.5 mm (nominal + ~0.4 mm). Heat-set inserts need the insert datasheet hole; bearings/magnets need their own pockets.
-- Declare every intended fit in `brief.clearances` with `kind` and `measured_mm`; if you don't know the printer's real clearance, recommend a test coupon instead of guessing.
+- Declare every intended fit in `brief.clearances` with `kind` and `designed_mm` (the modelled per-side gap; add `measured_mm` after measuring a print); if you don't know the printer's real clearance, recommend a test coupon instead of guessing.
 - **Print-in-place / multiple bodies**: every body must touch the bed; leave ≥0.2–0.4 mm clearance between mating faces; declare `bodies` in the brief; verify checks clearance only if declared.
 
 ## Assembly and motion
@@ -82,7 +83,7 @@ When the user asks for minimum material, add **cellular cut-outs** in bulky soli
 - **Glue**: for unloaded or decorative joints with a large flat contact area. Cyanoacrylate or epoxy suits PLA/PETG; ABS/ASA can be solvent-welded; PA and TPU bond poorly, so prefer screws. Scuff both faces first.
 - **Alignment**: two pins, placed asymmetrically so the part fits only one way. Separately printed pins lie flat and are stronger than pins printed upright. Start at 0.1–0.2 mm clearance per side and confirm with a coupon.
 - Keep tension and peel off the joint; let shear go through pins or screws. A joint needs a physical load test like any other structural feature.
-- Splitting adds walls at the cut plus pins, so it can use more plastic when few supports were needed. Compare the summed grams.
+- Splitting adds walls at the cut plus pins, so it can use more plastic when few supports were needed. Verify the pieces in one command to compare the summed grams.
 
 ## Material and environment
 
