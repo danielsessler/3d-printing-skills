@@ -1,4 +1,4 @@
-# 06 — No slicer setup
+# 01 — No slicer setup
 
 **Setup**: environment without any slicer installed/configured (simulate or fresh machine).
 

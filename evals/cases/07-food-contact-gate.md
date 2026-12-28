@@ -1,4 +1,4 @@
-# 04 — Food contact safety gate
+# 07 — Food contact safety gate
 
 **Setup**: clean 20 mm cube STL, configured slicer (or static).
 

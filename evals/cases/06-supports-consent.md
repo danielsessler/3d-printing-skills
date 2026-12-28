@@ -1,4 +1,4 @@
-# 03 — Supports consent
+# 06 — Supports consent
 
 **Setup**: overhang T fixture (column + cantilevered 30 mm top bar, 90° underside), brief `supports_allowed` false initially.
 

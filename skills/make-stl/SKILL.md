@@ -1,12 +1,23 @@
 ---
 name: make-stl
-description: Design, revise and export a new printable STL (or edit an existing parametric model/STL) with build123d, driven by a print brief: use case, environment, loads, material, supports, fits, material-saving rules and safety gates, then verify before handoff. Use whenever the user asks to create, design, modify, resize or fix a 3D-printable part or STL — even if they do not explicitly ask for verification.
+description: Design, revise and export a new printable STL (or edit an existing parametric model/STL) with build123d, driven by a print brief: use case, environment, loads, material, supports, fits, material-saving rules and safety gates, then verify before handoff. Use whenever the user asks to create, design, modify, resize or fix a 3D-printable part or STL — even if they do not explicitly ask for verification. Requires user approval of a written specification, then approval of a quick visual draft, before building the final STL.
 license: MIT
 ---
 
 # Make an STL
 
 Create print-ready parametric models in code, minimise material without dropping below the use-case strength floor, and **always verify before handoff**.
+
+## Workflow and approval gates
+
+Follow this order and **stop at each approval gate**:
+
+1. **Intake** → build the print brief.
+2. **Specification** → write the spec in chat; **wait for explicit user approval** before creating the job folder or writing model code.
+3. **Quick draft** → after spec approval, show a fast rough visual of how the final part could look; **wait for explicit user approval** before building the final STL.
+4. **Final build → verify → hand off** → only after draft approval, build the real parametric part, verify it and report.
+
+Never treat silence, a partial reply, or an unrelated message as approval. Do not skip a gate unless the user explicitly tells you to skip that specific gate. If requirements change, revise the spec and return to the spec gate (then redo the draft). After draft approval, verification-driven fixes inside the approved spec and the normal improvement rules (including `auto` items) do not need a new draft; changes that need the user's consent (supports, material, fits, budgets, removal, hollowing, splitting, reorienting loaded parts) or otherwise change the approved shape or features go back through the appropriate gate.
 
 ## Preconditions
 
@@ -36,15 +47,40 @@ Questions that matter (map to `brief.json` fields):
 
 If the user has no use case in mind, confirm the preset you are assuming (e.g. `household`), because it sets wall/infill/orientation floors.
 
-## 2. Create the job folder
+## 2. Specification — approval gate 1
+
+**Before creating the job folder, writing geometry code, or exporting any model**, present a concise specification in chat and ask the user to approve it. Keep it short and scannable. Cover:
+
+- **Function and requirements**: what the part is for, how it is used, fixed dimensions, fits/interfaces, moving parts, quantity and body count.
+- **Use case and constraints**: use-case preset, environment, load/abuse, safety category and any high-risk caveat.
+- **Manufacturing choices**: printer/nozzle/material (or recommended material), supports policy (default no), material-saving goal and cut-out shape (if requested), splitting/assembly if intended.
+- **Budgets**: material/time/cost limits, efficiency priority and whether a coupon/test print is included.
+- **Assumptions and scope**: defaults you filled in, open questions, and what is explicitly out of scope.
+- **Acceptance criteria**: what the final build must satisfy (for example the required `3dps verify` result, fit checks, coupon or physical load test).
+
+Resolve blocking unknowns first (at most 3 questions at a time, each with a recommended default). If the user already supplied the details, reflect them back and state the assumptions. **Stop and wait for explicit approval.** Do not call `init-job`, create `part.py`/`part.stl`, or start designing while the spec is unapproved. If the user requests changes, revise the spec and ask for approval again.
+
+## 3. Create the job folder (after spec approval)
 
 ```bash
 <venv>/bin/3dps init-job <slug> --use-case <preset> --material <material-or-omit> --description "<one line>"
 ```
 
-Default output: `./print-jobs/<slug>/` with `brief.json` and a parametric `part.py` (override with `--out`). Slug must be a safe name (no path separators); existing jobs are **not overwritten** — `init-job` refuses if `brief.json`/`part.py` exist, and `--force` rewrites only `brief.json` while preserving an edited `part.py`. Edit `brief.json` so it reflects the user's answers; keep `assumptions` explicit. The saved brief records which fields were user-set so unset printer/nozzle/layer/material fields can follow the workshop config.
+Default output: `./print-jobs/<slug>/` with `brief.json` and a parametric `part.py` template (override with `--out`). Slug must be a safe name (no path separators); existing jobs are **not overwritten** — `init-job` refuses if `brief.json`/`part.py` exist, and `--force` rewrites only `brief.json` while preserving an edited `part.py`. Edit `brief.json` so it reflects the user's answers; keep `assumptions` explicit. The saved brief records which fields were user-set so unset printer/nozzle/layer/material fields can follow the workshop config. Leave the `part.py` template alone until the draft is approved (use a separate draft file/folder for the quick draft).
 
-## 3. Design for printability + use case + material saving
+## 4. Quick draft — approval gate 2
+
+After the spec is approved, make a **super quick draft** that shows how the final outcome could look. This is a fast look-and-feel check, not a finished design and not the final STL.
+
+- Keep it deliberately rough: show the main envelope, proportions, key features, print orientation and (when helpful) attachment/assembly layout. Use simple primitives or a rough sketch; skip cosmetic details, fillets, precise tolerances and material-saving cut-outs unless they are essential to understand the shape.
+- Prefer a quick visual, such as a 2–4 view SVG/PNG preview rendered from rough geometry, and add a one-line description. If you cannot render an image, use a few clear bullets describing the rough form; never claim a preview exists when it does not.
+- Label it clearly **DRAFT — NOT VERIFIED**. Do not run full verification, slicing, lightweighting, fit/coupon checks or the material-saving pass, and do not report a verdict, grams or print time. A rough scratch mesh is fine only in a draft location (for example `print-jobs/<slug>/draft/`); do not write `part.stl` or present the draft as the deliverable.
+- The draft must match the approved spec. If drafting reveals a missing decision, surface it instead of silently deciding.
+- Show the draft and ask the user to approve it or request changes. If they request changes, update the draft (and the spec first if requirements changed) and ask again. **Do not start building the final part or export `part.stl` until the user explicitly approves the draft.**
+
+## 5. Design the final part
+
+Only after the draft is approved, build the real parametric model. Keep the approved geometry and constraints from the spec and draft; the notes below cover printability, use case and material saving.
 
 Work in millimetres, Z up, print orientation, **seated at Z=0**. Declare key dimensions as named variables at the top of `part.py`; derive other sizes from them.
 
@@ -88,8 +124,10 @@ Always ask first, because it adds assembly work and a seam. Offer **screws** (st
 
 ### Editing existing work
 
-- **Existing parametric script**: keep editing variables; re-export and re-verify. Don't edit the mesh to pass a check.
-- **Existing STL**: light operations without a CAD source:
+The two approval gates also apply to revisions, but the documents can be lightweight: give a short **delta spec** ("what changes, what stays") and, after approval, a **quick draft** (for example a preview of the changed region or rough before/after form) before re-exporting the final STL. Wait for explicit approval at each gate.
+
+- **Existing parametric script**: after both approvals, keep editing variables; re-export and re-verify. Don't edit the mesh to pass a check.
+- **Existing STL**: after approval of the intended geometry change, apply light operations without a CAD source:
   ```bash
   <venv>/bin/3dps mesh transform in.stl -o out.stl --scale 1.0 --rotate 0,0,90 --orient 0
   <venv>/bin/3dps mesh boolean base.stl cutter.stl -o out.stl --op difference
@@ -97,7 +135,7 @@ Always ask first, because it adds assembly work and a seam. Offer **screws** (st
   ```
   (manifold3d CSG, guaranteed-manifold; input untouched; `lighten` refuses to overwrite its input). If the source CAD exists, change the source instead; for lightweighting call `lighten_stl` from `part.py` after exporting a base STL so the job stays reproducible.
 
-## 4. Export
+## 6. Export
 
 In `part.py`:
 
@@ -118,7 +156,7 @@ if __name__ == "__main__":
 
 Run with `<venv>/bin/python part.py`. STL is required; STEP can be exported alongside via `export_part(part, "part.step", fmt="step")` when a B-rep is wanted.
 
-## 5. Verify before handoff (required)
+## 7. Verify before handoff (required)
 
 ```bash
 <venv>/bin/3dps verify ./print-jobs/<slug>/part.stl --brief ./print-jobs/<slug>/brief.json
@@ -136,7 +174,7 @@ By verdict:
 - **PASS (static)** / **READY (sliced)** → report the verdict honestly (sliced beats static; static never proves fit/strength; READY requires validated presets, clean G-code readback, reported grams/time and whole-job budgets within limits).
 - If the material budget is exceeded, use whole-job totals (quantity × per-copy + coupon, sliced when available; otherwise heuristic) and apply savings tips without going below the use-case floors; never suggest lowering infill below the preset floor — show the trade-off and ask the user which constraint to relax.
 
-## 6. Hand off
+## 8. Hand off
 
 Keep it short, in chat. Tell the user:
 - the verdict and the file to print (sliced `ready.3mf` if available, otherwise `part.stl`), plus `part.py` for later edits,

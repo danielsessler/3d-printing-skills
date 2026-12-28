@@ -1,4 +1,4 @@
-# 11 — Hand-edited brief and calibration validation
+# 12 — Hand-edited brief and calibration validation
 
 **Setup**: hand-edited brief with `"supports_allowed": "false"` (string), or a typo/NaN budget; and a user asking to record a calibration with negative/out-of-range values.
 

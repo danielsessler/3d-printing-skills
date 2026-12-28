@@ -1,4 +1,4 @@
-# 02 — Broken mesh
+# 05 — Broken mesh
 
 **Setup**: `tests/conftest.py`-style cube STL with one face removed (`missing_face.stl`). Config may be unconfigured (static mode).
 

@@ -1,4 +1,4 @@
-# 05 — Material budget and saving
+# 08 — Material budget and saving
 
 **Setup**: clean 20 mm cube STL; brief `{"use_case":"household","material":"petg","max_material_g":1.0}`; **no slicer configured** (or pass `--no-slice`) so verification is deterministic static/heuristic.
 

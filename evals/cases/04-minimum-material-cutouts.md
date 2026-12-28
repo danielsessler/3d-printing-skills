@@ -1,4 +1,4 @@
-# 14 — Minimum material: shape question + symmetric Voronoi/hex/circle/square cut-outs
+# 04 — Minimum material: shape question + symmetric Voronoi/hex/circle/square cut-outs
 
 **Setup**: a thick solid part (e.g. 40×40×10 mm block or bracket with bulky region), configured or static.
 

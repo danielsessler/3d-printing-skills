@@ -7,7 +7,7 @@ Agent skills for **creating new printable STL files** and **verifying whether a 
 | Skill | What it does |
 | --- | --- |
 | [`setup-3d-printing`](skills/setup-3d-printing/SKILL.md) | Bootstraps the shared Python env, detects installed slicers (**Bambu Studio, OrcaSlicer, PrusaSlicer**) and real machine/process/filament presets, writes user-level config. Asks before any system install; never hardcodes hardware. |
-| [`make-stl`](skills/make-stl/SKILL.md) | Intake → `brief.json` → parametric `build123d` source (`part.py`) → print-oriented STL seated at Z=0 → material-saving pass → verification before handoff; also edits existing scripts/STLs. |
+| [`make-stl`](skills/make-stl/SKILL.md) | Intake → **spec approval** → **quick-draft approval** → parametric `build123d` source (`part.py`) → print-oriented STL seated at Z=0 → material-saving pass → verification before handoff; also edits existing scripts/STLs. |
 | [`verify-print`](skills/verify-print/SKILL.md) | Standalone checks on STL/3MF/OBJ/PLY/STEP: mesh/bed/overhang/thin-wall/fits/use-case/material/safety, what improved since the last run, what can still be improved (including splitting a part), optional headless slicing for a **READY (sliced)** verdict. |
 
 Shared engine: one Python package (`threedps`, console command `3dps`) bundled in the setup skill and installed into a user-level venv — so the skills stay portable and work from any project.
@@ -41,6 +41,16 @@ Setup also asks how improvements should be applied: `ask` lets you pick each cha
 Ask before installing a slicer. Use an already-installed one; only install OrcaSlicer if none exists and the user has no preference.
 
 ## Usage
+
+### Design workflow (`make-stl`)
+
+New parts and existing-part revisions go through two explicit user approval gates before the final STL is built:
+
+1. **Specification approval** — the agent turns the brief into a short specification (function, dimensions/fits, use case, material, supports, budgets, assumptions and acceptance criteria) and waits for the user to approve it. No job folder, model code or STL before approval.
+2. **Quick-draft approval** — after spec approval, the agent shows a fast, deliberately rough visual of how the final part could look, clearly labelled **DRAFT — NOT VERIFIED** (no full verification, slicing, verdict or material/time claims) and waits for approval. A rough scratch mesh is allowed only in a draft location, not as `part.stl`.
+3. **Final build and verify** — only after draft approval does the agent build the real parametric part, export `part.stl`, run `3dps verify` and report honestly.
+
+If requirements change, the spec gate runs again (followed by a new draft). Revisions use a short delta spec and preview of the change. The full instructions are in [`skills/make-stl/SKILL.md`](skills/make-stl/SKILL.md).
 
 ```bash
 # Create a job folder (brief.json + parametric part.py)

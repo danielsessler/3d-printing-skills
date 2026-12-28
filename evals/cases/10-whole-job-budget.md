@@ -1,4 +1,4 @@
-# 09 — Whole-job budget: quantity and coupon
+# 10 — Whole-job budget: quantity and coupon
 
 **Setup**: clean 20 mm cube STL, configured slicer (or fake-slicer/fixture tests); brief `{"use_case":"household","material":"pla","quantity":3,"max_material_g":10,"coupon_requested":true}`.
 
