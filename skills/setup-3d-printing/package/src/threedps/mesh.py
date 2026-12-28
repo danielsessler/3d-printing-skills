@@ -93,7 +93,7 @@ def load_mesh(path: str | Path):
         if isinstance(loaded, trimesh.Trimesh):
             loaded.merge_vertices(merge_tex=True, merge_norm=True)
     else:
-        loaded = trimesh.load(str(p), force="mesh", process=True)
+        loaded = trimesh.load(str(p), force="mesh", process=False)
     if isinstance(loaded, trimesh.Scene):
         geoms = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
         if not geoms:
@@ -101,6 +101,11 @@ def load_mesh(path: str | Path):
         loaded = trimesh.util.concatenate(geoms)
     if not isinstance(loaded, trimesh.Trimesh) or len(loaded.faces) == 0:
         raise ValueError(f"No triangle mesh found in {p} (supported: STL, 3MF, OBJ, PLY, STEP)")
+    # Checked before processing, which would silently drop the affected triangles.
+    if not np.isfinite(loaded.vertices).all():
+        raise ValueError(f"{p} contains invalid coordinates (NaN or infinity); export it again")
+    if suffix != ".obj":
+        loaded.process()
     if suffix == ".3mf":
         scale = _three_mf_unit_scale(p)
         if scale != 1.0:
@@ -319,10 +324,42 @@ def _overhang_stats(mesh, verts: np.ndarray, limit_deg: float) -> dict[str, Any]
     }
 
 
+def _first_hits(mesh, origins: np.ndarray, directions: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Distance to the first surface along each ray and that surface's normal Z; NaN when nothing is hit."""
+    distances, normal_z = np.full(len(origins), np.nan), np.full(len(origins), np.nan)
+    if mesh.is_volume:
+        import manifold3d
+
+        solid = manifold3d.Manifold(
+            manifold3d.Mesh64(np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces, dtype=np.uint64))
+        )
+        if solid.status() == manifold3d.Error.NoError and not solid.is_empty():
+            reach = 2.0 * float(np.linalg.norm(mesh.extents))
+            for i, (origin, direction) in enumerate(zip(origins, directions)):
+                hits = solid.ray_cast(tuple(origin), tuple(origin + direction * reach))
+                if hits:
+                    distances[i] = np.linalg.norm(np.asarray(hits[0].position) - origin)
+                    normal_z[i] = hits[0].normal[2]
+            return distances, normal_z
+
+    # Broken meshes fail anyway; this slower path still points at their thin spots.
+    import trimesh
+
+    intersector = trimesh.ray.ray_triangle.RayMeshIntersector(mesh)
+    locations, rays, triangles = intersector.intersects_location(origins, directions, multiple_hits=False)
+    for location, ray, triangle in zip(locations, rays, triangles):
+        distance = float(np.linalg.norm(location - origins[ray]))
+        if not distance >= distances[ray]:
+            distances[ray], normal_z[ray] = distance, mesh.face_normals[triangle, 2]
+    return distances, normal_z
+
+
 def _thickness_stats(
     mesh, verts: np.ndarray, threshold_mm: float, *, floors: bool = False, max_samples: int = 1500
 ) -> dict[str, Any]:
     """Thickness behind upright faces, or behind flat top and bottom faces with floors=True."""
+    if not mesh.is_volume and len(mesh.faces) > 100_000:
+        max_samples = 100
     normals = mesh.face_normals
     centroids = verts[mesh.faces].mean(axis=1)
     areas = mesh.area_faces
@@ -355,18 +392,10 @@ def _thickness_stats(
     directions = -normals[candidates]
     thicknesses = np.full(len(candidates), np.nan)
     try:
-        import trimesh
-
-        intersector = trimesh.ray.ray_triangle.RayMeshIntersector(mesh)
-        locations, index_ray, index_tri = intersector.intersects_location(
-            origins, directions, multiple_hits=False
-        )
-        for loc, ray_idx, tri_idx in zip(locations, index_ray, index_tri):
-            if floors and abs(normals[tri_idx, 2]) < 0.95:
-                continue  # tapering edge, not a flat section
-            d = float(np.linalg.norm(loc - origins[ray_idx]) + offset)
-            if np.isnan(thicknesses[ray_idx]) or d < thicknesses[ray_idx]:
-                thicknesses[ray_idx] = d
+        distances, hit_nz = _first_hits(mesh, origins, directions)
+        # A sloped face behind a flat one is a tapering edge, not a flat section.
+        usable = np.abs(hit_nz) >= 0.95 if floors else np.isfinite(distances)
+        thicknesses[usable] = distances[usable] + offset
     except Exception:
         return {
             "threshold_mm": threshold_mm,

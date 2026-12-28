@@ -73,6 +73,7 @@ Notes:
 - `calibration.profiles` holds values per material and nozzle and overrides engine defaults. The values directly under `calibration` are shared by all materials; they are used when no material was known, and in files from older versions.
 - `defaults.material` is used for briefs without a material only when it suits the use case and environment.
 - Running `setup configure` again keeps `slicer.bed_type` unless `--bed-type` is given.
+- Values of the wrong type are ignored. If the file cannot be read, commands warn and use defaults, `doctor` reports `config_readable`, and the next save keeps a backup.
 - No config file yet? `verify` and `make-stl` still work with generic defaults (`[220,220,250]` bed, no slice → max `PASS (static)`).
 
 ## How setup finds things (generic, no hardcoded hardware)

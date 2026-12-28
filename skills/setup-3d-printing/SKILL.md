@@ -79,7 +79,7 @@ Optional explicit overrides if auto-selection is wrong: `--machine-preset`, `--p
 - maps compatible filament presets for every supported material (canonical names; aliases like `nylon` accepted),
 - saves to `~/.config/3d-printing-skills/config.json`.
 
-**Show the selected presets, derived bed size, bed type and printer name to the user and ask them to confirm** before relying on them. If the user does not know or no printer is connected, auto-selection is reported with a note — confirm it and say the profile is uncalibrated. Changing only the layer height at verify time picks the nearest profile and overrides layer height; an unavailable nozzle size is an error.
+**Show the selected presets, derived bed size, bed type and printer name to the user and ask them to confirm** before relying on them. `--printer` or `--machine-preset` is required the first time: the tool never guesses a printer. If the user does not know the model, help them find it, or stay with static checks. Changing only the layer height at verify time picks the nearest profile and overrides layer height; an unavailable nozzle size is an error.
 
 **PrusaSlicer note**: v1 needs explicit absolute, existing `.ini` paths via `--machine-preset`, `--process-preset`, `--filament-preset`; check with `3dps setup presets --backend prusaslicer`. The filament preset must match the brief material. Bambu Studio and OrcaSlicer auto-resolve JSON presets.
 

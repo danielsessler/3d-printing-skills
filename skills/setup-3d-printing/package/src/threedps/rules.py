@@ -495,6 +495,33 @@ def evaluate(
             message=f"Implausible size {metrics.get('extents_mm')} mm; STL has no units (exported in inches/cm/m?).",
             fix="Scale to millimetres in CAD or slicer and re-export.",
         )
+    size = metrics.get("extents_mm") or [0.0, 0.0, 0.0]
+    expected = brief.get("size_mm")
+    if expected:
+        pairs = list(zip(sorted(size), sorted(expected)))
+        if any(abs(have - want) > max(0.5, want * 0.01) for have, want in pairs):
+            ratio = sorted(want / have for have, want in pairs if have > 0)
+            unit = next(
+                (name for name, factor in (("inches", 25.4), ("centimetres", 10.0), ("metres", 1000.0)) if len(ratio) == 3 and abs(ratio[0] / factor - 1) < 0.02 and abs(ratio[2] / factor - 1) < 0.02),
+                None,
+            )
+            _finding(
+                findings,
+                fid="SIZE-001",
+                severity="error",
+                category="mesh",
+                message=f"The model measures {size} mm, but the brief expects {expected} mm." + (f" It looks exported in {unit}." if unit else ""),
+                fix="Export the model in millimetres at the intended size, or correct brief.size_mm.",
+            )
+    elif metrics.get("unitless_format") and metrics.get("units_plausible") and max(size) < 10.0:
+        _finding(
+            findings,
+            fid="SIZE-002",
+            severity="warning",
+            category="mesh",
+            message=f"The model is only {max(size):g} mm at its largest. This file format has no units; if it was exported in inches, the part is {max(size) * 25.4:.0f} mm.",
+            fix="Confirm the real size with the user and record it in brief.size_mm.",
+        )
     if not metrics.get("fits_bed_current"):
         if metrics.get("fits_bed_if_xy_swapped"):
             _finding(
@@ -851,7 +878,13 @@ def evaluate(
         )
         saves_g = round(estimate["part_g"] - thinner["part_g"], 2)
         if saves_g >= 0.2:
-            wall_saving = {"from_perimeters": perimeters, "to_perimeters": min_perimeters, "saves_g": saves_g}
+            wall_saving = {
+                "from_perimeters": perimeters,
+                "to_perimeters": min_perimeters,
+                "saves_g": saves_g,
+                "shell_mm": round(min_perimeters * estimate["settings_used"]["line_width_mm"], 2),
+                "min_wall_mm": float(preset.get("min_wall_mm", 1.2)),
+            }
     price_per_g = brief.get("material_cost_per_g")
     if price_per_g is None:
         cfg_defaults = config.get("defaults") if isinstance(config.get("defaults"), dict) else {}

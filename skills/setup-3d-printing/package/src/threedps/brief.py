@@ -70,6 +70,7 @@ DEFAULT_BRIEF: dict[str, Any] = {
     "cutout_shape": "organic",
     "slicer": "auto",
     "bed_mm": None,
+    "size_mm": None,
     "coupon_requested": False,
     "calibration_overrides": {},
     "assumptions": [],
@@ -304,11 +305,13 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     except ValueError as exc:
         raise BriefError(str(exc)) from exc
 
-    bed = data.get("bed_mm")
-    if bed is not None:
-        if not isinstance(bed, (list, tuple)) or len(bed) != 3:
-            raise BriefError("bed_mm must be [x, y, z] in millimetres")
-        data["bed_mm"] = [_positive_number(v, "bed_mm", allow_none=False) for v in bed]
+    for field in ("bed_mm", "size_mm"):
+        value = data.get(field)
+        if value is None:
+            continue
+        if not isinstance(value, (list, tuple)) or len(value) != 3:
+            raise BriefError(f"{field} must be [x, y, z] in millimetres")
+        data[field] = [_positive_number(v, field, allow_none=False) for v in value]
 
     clearances = data.get("clearances", [])
     if not isinstance(clearances, list):
@@ -371,8 +374,8 @@ def load_brief(path: str | Path) -> dict[str, Any]:
     if not p.exists():
         raise BriefError(f"Brief file not found: {p}")
     try:
-        raw = json.loads(p.read_text())
-    except json.JSONDecodeError as exc:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except ValueError as exc:
         raise BriefError(f"Invalid JSON in brief {p}: {exc}") from exc
     if not isinstance(raw, dict):
         raise BriefError("Brief must be a JSON object")

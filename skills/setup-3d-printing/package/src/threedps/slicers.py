@@ -529,6 +529,11 @@ def _printer_matches(printer_name: str, preset_name: str) -> bool:
     return q in preset
 
 
+def _printer_of(machine_preset: str) -> str:
+    """Machine preset name without its nozzle size."""
+    return re.sub(r"\s*\d+(?:\.\d+)?\s*(?:mm\s*)?nozzle\b.*$", "", machine_preset, flags=re.IGNORECASE).strip()
+
+
 def _nozzle_tag(nozzle_mm: float) -> str:
     return f"{nozzle_mm:g} nozzle"
 
@@ -543,6 +548,11 @@ def select_machine(
     names = index.names("machine")
     if not names:
         raise SlicerError("No machine presets found.")
+    if not printer_name and len({_printer_of(n) for n in names}) > 1:
+        # Any guess would slice for someone else's machine.
+        raise SlicerError(
+            "No printer is set. Choose one with `3dps setup configure --printer '<model>'` or set brief.printer."
+        )
     tag = _nozzle_tag(nozzle_mm)
     candidates = [n for n in names if tag in n.lower()]
     if not candidates:
@@ -1019,9 +1029,8 @@ def _validate_effective_settings(
     return {"warnings": warnings, "failures": failures}
 
 
-def _clean_generated_outputs(out_dir: Path) -> None:
-    for name in ("ready.3mf", "ready.gcode", "plate_1.gcode", "result.json"):
-        p = out_dir / name
+def clean_generated_outputs(out_dir: Path) -> None:
+    for p in (out_dir / "ready.3mf", out_dir / "ready.gcode", out_dir / "result.json", *out_dir.glob("plate_*.gcode")):
         if p.exists() and p.is_file():
             try:
                 p.unlink()
@@ -1475,7 +1484,9 @@ def slice_model(
             if machine and printer_name and not _printer_matches(printer_name, machine):
                 machine = None
             if not machine:
-                machine = select_machine(index, printer_name, nozzle_mm, strict=bool(printer_name))
+                configured = presets.get("machine")
+                wanted_printer = printer_name or (_printer_of(configured) if configured else None)
+                machine = select_machine(index, wanted_printer, nozzle_mm, strict=bool(wanted_printer))
             process = presets.get("process")
             if process and index.has(process):
                 try:
@@ -1549,7 +1560,7 @@ def slice_model(
             if infill_pattern:
                 overrides["sparse_infill_pattern"] = str(infill_pattern)
             out_path.mkdir(parents=True, exist_ok=True)
-            _clean_generated_outputs(out_path)
+            clean_generated_outputs(out_path)
             stage = Path(tempfile.mkdtemp(prefix=".3dps-slice-", dir=str(out_path)))
             try:
                 res = _slice_bambu_family(
@@ -1593,7 +1604,7 @@ def slice_model(
             if infill_pct is not None:
                 overrides["sparse_infill_density"] = f"{float(infill_pct):g}%"
             out_path.mkdir(parents=True, exist_ok=True)
-            _clean_generated_outputs(out_path)
+            clean_generated_outputs(out_path)
             stage = Path(tempfile.mkdtemp(prefix=".3dps-slice-", dir=str(out_path)))
             try:
                 res = _slice_prusa(

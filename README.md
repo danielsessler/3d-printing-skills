@@ -76,7 +76,7 @@ Each run prints a short summary: verdict, material and time saved since the last
 
 It also points out thick areas where a cavity would really save plastic, after counting the extra walls. The agent reviews each feature against the brief and asks about any that seem to serve no purpose.
 
-Generated files stay in `<file-dir>/3dps-output/<stem>/`, which ignores itself in git: one `report.json` and one before/after picture (`changes.jpg` and `.svg`), overwritten each run, plus `ready.3mf` and G-code when sliced (`--preview` adds an SVG). `brief.json`, `part.py` and `part.stl` are your sources and are not ignored. A custom `--out DIR` is not ignored either.
+Generated files stay in `<file-dir>/3dps-output/<stem>/` (`part.step/` and so on for formats other than STL), which ignores itself in git: one `report.json` and one before/after picture (`changes.jpg` and `.svg`), overwritten each run, plus `ready.3mf` and G-code when sliced (`--preview` adds an SVG). `brief.json`, `part.py` and `part.stl` are your sources and are not ignored. A custom `--out DIR` is not ignored either.
 
 **Verdicts / exit codes**: `READY (sliced)` or `PASS (static)` → 0; `CAUTION — TEST FIRST` → 1; `FAIL` → 2.
 

@@ -17,7 +17,7 @@ from .mesh import analyze_mesh, load_mesh
 from .preview import render_preview_svg
 from .report import REPORT_NAME, build_improvements, compare, load_previous, snapshot
 from .rules import evaluate, wall_count
-from .slicers import bed_exclusions, slice_model
+from .slicers import bed_exclusions, clean_generated_outputs, slice_model
 from .split import suggest_split
 from .timeline import update_timeline
 
@@ -101,6 +101,11 @@ def verify_model(
 
     min_wall = max(float(preset.get("min_wall_mm", 1.2)), nozzle)
 
+    out = pths.prepare_output_dir(Path(out_dir) if out_dir else pths.default_output_dir(file_path))
+    # Print files from an earlier run must not survive a run that does not slice.
+    for folder in (out, out / "coupon"):
+        clean_generated_outputs(folder)
+
     mesh = load_mesh(file_path)
     metrics = analyze_mesh(
         mesh,
@@ -109,6 +114,7 @@ def verify_model(
         min_wall_mm=min_wall,
         bed_mm=bed,
     )
+    metrics["unitless_format"] = file_path.suffix.lower() in {".stl", ".obj", ".ply"}
     # Reading the preset takes a moment, so only for parts big enough to be affected.
     if metrics["fits_bed_current"] and min(mesh.extents[0] / bed[0], mesh.extents[1] / bed[1]) > 0.5:
         blocked = bed_exclusions(config, effective_brief.get("printer"))
@@ -117,7 +123,6 @@ def verify_model(
     split_pieces = split.pop("meshes") if split else None
     metrics["split_suggestion"] = split
 
-    out = pths.prepare_output_dir(Path(out_dir) if out_dir else pths.default_output_dir(file_path))
     previous = load_previous(out, file_path)
 
     # Anything changed while loading is sliced/linted from the exact normalized mm mesh

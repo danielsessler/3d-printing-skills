@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 import tomllib
 from pathlib import Path
 
@@ -10,12 +11,14 @@ import pytest
 import trimesh
 
 import threedps
+from conftest import write_binary_stl
 from threedps import helpers
 from threedps import paths as pths
 from threedps import slicers
 from threedps.brief import normalize_brief
 from threedps.cli import main
 from threedps.mesh import analyze_mesh, load_mesh
+from threedps.report import _change_line
 from threedps.rules import estimate_material, evaluate
 from threedps.verify import _clears_blocked_areas, verify_model
 
@@ -249,3 +252,176 @@ def test_summary_says_declared_fits_were_not_measured(fixtures, tmp_path, capsys
         brief.write_text(json.dumps({"material": "pla", "clearances": [{**entry, **extra}]}))
         main(["verify", str(fixtures["cube"]), "--brief", str(brief), "--no-slice", "--no-renders"])
         assert ("not one measured in the model: lid" in capsys.readouterr().out) is expected
+
+
+# --- printer choice, stale files and output folders -----------------------
+
+
+def test_slicing_never_guesses_a_printer(printer_profiles, tmp_path, fixtures):
+    folder = tmp_path / "profiles" / "machine"
+    other = json.loads((folder / "Acme One 0.4 nozzle.json").read_text())
+    other.update(name="Zed 0.4 nozzle", printer_model="Zed")
+    (folder / "Zed 0.4 nozzle.json").write_text(json.dumps(other))
+    printer_profiles["slicer"]["presets"] = {}
+    result = slicers.slice_model(fixtures["cube"], tmp_path / "out", config=printer_profiles, material_key="petg")
+    assert result["available"] is False
+    assert "No printer is set" in result["error"]
+
+
+def test_configured_printer_is_kept_for_another_nozzle(printer_profiles, tmp_path, fixtures, monkeypatch):
+    monkeypatch.setattr(slicers, "_slice_bambu_family", lambda *a, **k: {"failed": False, "warnings": [], "used": a[4]})
+    monkeypatch.setattr(slicers, "_finalize_staged_outputs", lambda stage, out, result: result)
+    result = slicers.slice_model(
+        fixtures["cube"], tmp_path / "out", config=printer_profiles, material_key="petg", nozzle_mm=0.6, layer_height_mm=0.3
+    )
+    assert result["used"]["machine"] == "Acme One 0.6 nozzle"
+
+
+def test_unsliced_run_removes_old_print_files(fixtures):
+    out = pths.default_output_dir(fixtures["cube"])
+    old = [out / "ready.3mf", out / "plate_1.gcode", out / "plate_2.gcode", out / "coupon" / "ready.3mf"]
+    for path in old:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("old")
+    main(["verify", str(fixtures["cube"]), "--no-slice", "--no-renders"])
+    assert not any(path.exists() for path in old)
+
+
+def test_formats_with_the_same_name_do_not_share_results(tmp_path):
+    folders = {pths.default_output_dir(tmp_path / f"cube.{ext}") for ext in ("stl", "obj", "ply", "step", "stp", "3mf")}
+    assert len(folders) == 6
+    assert pths.default_output_dir(tmp_path / "cube.stl").name == "cube"
+
+
+def test_brief_from_the_old_shared_folder_is_still_found(tmp_path, capsys):
+    """It may hold a safety gate."""
+    model = tmp_path / "cube.obj"
+    _block(20, 20, 20).export(model)
+    shared = tmp_path / "3dps-output" / "cube"
+    shared.mkdir(parents=True)
+    (shared / "brief.json").write_text(json.dumps({"use_case": "food-contact"}))
+
+    def use_case():
+        main(["verify", str(model), "--no-slice", "--no-renders", "--json"])
+        return json.loads(capsys.readouterr().out)["brief"]["use_case"]
+
+    (shared / "report.json").write_text(json.dumps({"file": str(model.resolve())}))
+    assert use_case() == "food-contact"
+    (shared / "report.json").write_text(json.dumps({"file": "another model"}))
+    assert use_case() == "household"
+
+
+# --- improvement list and comparison --------------------------------------
+
+
+def test_support_fixes_always_ask(tmp_path, capsys):
+    main(["setup", "preferences", "--improvements", "auto"])
+    cap = helpers.box(6, 6, 20, centered_xy=True) + helpers.at(helpers.box(30, 30, 4, centered_xy=True), 0, 0, 19.9)
+    path = helpers.export_part(cap, tmp_path / "cap.stl")
+    capsys.readouterr()
+    main(["verify", str(path), "--no-slice", "--no-renders", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    supports = [i for i in report["improvements"] if i["id"].startswith("SUP-")]
+    assert supports and all(i["needs_user"] for i in supports)
+
+
+def test_fewer_walls_are_not_called_strong_enough(fixtures, capsys):
+    main(["verify", str(fixtures["cube"]), "--no-slice", "--no-renders"])
+    out = capsys.readouterr().out
+    assert "0.84 mm of solid shell, less than the 1.2 mm wall minimum" in out
+    assert "strength floor" not in out
+
+
+def test_comparison_says_when_it_cannot_match_the_sliced_total():
+    change = {"basis": "estimated", "saved_g": 1.0, "saved_pct": 10.0, "from_g": 10.0, "to_g": 9.0}
+    assert "not comparable with the sliced total" in _change_line("Since last run", change, True)
+    assert _change_line("Since last run", change, False).endswith("[estimated]")
+
+
+def test_cutout_shape_aliases_work_on_the_command_line(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _block(40, 40, 3).export(tmp_path / "plate.stl")
+    assert main(["lighten", "plate.stl", "-o", "light.stl", "--shape", "hexagonal", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["cutout_shape"] == "hexagon"
+    assert main(["init-job", "job", "--cutout-shape", "Voronoi"]) == 0
+    assert json.loads((tmp_path / "print-jobs/job/brief.json").read_text())["cutout_shape"] == "organic"
+    assert main(["lighten", "plate.stl", "-o", "light.stl", "--shape", "star"]) == 2
+
+
+# --- size and units -------------------------------------------------------
+
+
+def test_declared_size_is_checked():
+    metrics = analyze_mesh(_block(2, 1, 0.5))
+    found = _ids(metrics, size_mm=[25.4, 50.8, 12.7])["SIZE-001"]
+    assert found["severity"] == "error" and "inches" in found["message"]
+    metrics = analyze_mesh(_block(50, 25, 12))
+    assert "SIZE-001" not in _ids(metrics, size_mm=[12, 50, 25.2])
+    assert "exported in" not in _ids(metrics, size_mm=[12, 50, 30])["SIZE-001"]["message"]
+
+
+def test_small_unitless_models_need_a_size_confirmation(tmp_path, capsys):
+    path = tmp_path / "small.stl"
+    _block(6, 6, 6).export(path)
+
+    def ids(**raw):
+        report = verify_model(path, {"material": "pla", **raw}, pths.default_config(), slice_enabled=False)
+        return {f["id"] for f in report["findings"]}
+
+    assert "SIZE-002" in ids()
+    assert "SIZE-002" not in ids(size_mm=[6, 6, 6])
+
+
+# --- damaged input and large models ---------------------------------------
+
+
+@pytest.mark.parametrize("content", [b"{broken", b"\xff\xfe{", b"[1, 2]"])
+def test_unreadable_config_is_reported_and_backed_up(fixtures, capsys, content):
+    path = pths.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    assert main(["verify", str(fixtures["cube"]), "--no-slice", "--no-renders"]) in (0, 1)
+    assert "default settings are used" in capsys.readouterr().err
+    main(["doctor", "--json"])
+    checks = {c["name"]: c for c in json.loads(capsys.readouterr().out)["checks"]}
+    assert checks["config_readable"]["ok"] is False
+    main(["setup", "preferences", "--improvements", "ask"])
+    assert [p.read_bytes() for p in path.parent.glob("*.corrupt-*")] == [content]
+    assert pths.config_problem() is None
+
+
+def test_config_ignores_wrong_types_and_keeps_slicer_details():
+    path = pths.config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "printer": {"name": 5, "nozzle_mm": "abc", "enclosed": "yes"},
+                "slicer": {"backend": 7, "version": "2.0", "profile_roots": ["/p"], "presets": {"machine": 3, "process": "P"}},
+            }
+        )
+    )
+    config = pths.load_config()
+    assert config["printer"] == pths.default_config()["printer"]
+    assert config["slicer"]["backend"] is None
+    assert config["slicer"]["presets"] == {"process": "P"}
+    assert config["slicer"]["version"] == "2.0" and config["slicer"]["profile_roots"] == ["/p"]
+
+
+def test_damaged_briefs_and_models_give_clear_errors(tmp_path, fixtures, capsys):
+    brief = tmp_path / "damaged.json"
+    brief.write_bytes(b"\xff\xfe")
+    assert main(["verify", str(fixtures["cube"]), "--brief", str(brief), "--no-slice"]) == 2
+    assert "Invalid JSON in brief" in capsys.readouterr().err
+    nan = float("nan")
+    path = write_binary_stl(tmp_path / "nan.stl", [((nan, 0, 0), (1, 0, 0), (0, 1, 0)), ((0, 0, 0), (1, 0, 0), (0, 1, 0))])
+    assert main(["verify", str(path), "--no-slice"]) == 2
+    assert "invalid coordinates" in capsys.readouterr().err
+
+
+def test_large_models_are_measured_quickly():
+    mesh = trimesh.creation.icosphere(subdivisions=7, radius=30)  # 330,000 triangles
+    started = time.monotonic()
+    thin = analyze_mesh(mesh)["thin_walls"]
+    assert time.monotonic() - started < 15  # took over 20 s with a general ray caster
+    assert thin["samples"] > 1000

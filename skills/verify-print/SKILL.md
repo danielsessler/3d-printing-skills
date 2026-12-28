@@ -45,7 +45,10 @@ Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`)
 - Pass **all pieces of a split part in one command**. Each gets its own report without the budget, and `All pieces together` checks the budget against their sum (sliced only if every piece was sliced); relay both.
 - The terminal summary is the report: verdict, material, what changed since the last and first run, and what can be improved. Relay it in chat. **Do not write extra report, summary or notes files.**
 - Everything generated goes to `<file-dir>/3dps-output/<stem>/`, which ignores itself in git: one `report.json` and one picture `changes.jpg`/`.svg` (both overwritten each run), a small `history.npz` behind the picture, and, when sliced, `ready.3mf` + G-code. Avoid `--out`; a custom folder is not git-ignored. The input is never modified. If older `*.verify/` folders are present, tell the user they can be deleted, but do not delete them unasked.
-- Re-running verify removes stale generated slice artifacts first and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
+- Models other than STL use a folder with their suffix, such as `3dps-output/part.step/`.
+- Re-running verify removes stale generated slice artifacts first, also when the new run does not slice, and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
+- **Units**: STL, OBJ and PLY files carry none. The summary states the size it assumed; compare it with what the user expects and ask when it is not obvious. `SIZE-002` (under 10 mm) always needs that confirmation. Record the answer in `brief.size_mm`; never rescale on your own.
+- **No printer known** → the slice is skipped with "No printer is set". Ask which printer to use; do not pick one.
 - **Exit codes**: `0` READY/PASS, `1` CAUTION, `2` FAIL (or unreadable input). Use them for gating. **Read the summary even when the exit code is 1 or 2**; open `report.json` only for detail such as problem coordinates; a traceback-free exit 2 from bad input/brief creates no report.
 - `--json` prints the full report object (brief, verdict, findings, metrics, lint, slice, material report, coupon, calibration). `slice` includes `profiles_used`, `effective_settings` read back from G-code, requested settings, bed type and whole-job totals.
 - Less common input formats (STEP, 3MF with units, OBJ with UV seams, PLY) are normalized to mm and sliced/linted from the exact measured geometry; inch 3MF is converted (not read as mm).
@@ -120,7 +123,7 @@ Coupon material counts toward the budget trade-off; mention it. When slicing is 
 `Can be improved (mode: …)` lists every open issue and saving. The mode is the user's setup choice; anything they say in this conversation overrides it. If `doctor` shows `improvement_mode` as not chosen, ask once and save it with `3dps setup preferences --improvements ask|auto`.
 
 - **ask**: show the numbered list with expected savings, let the user pick, then apply only those.
-- **auto**: apply items tagged `auto` in the parametric source, re-export and re-verify, for at most 3 rounds. Stop earlier if a round brings no gain. Then present items tagged `ask user`.
+- **auto**: apply items tagged `auto` in the parametric source, re-export and re-verify, for at most 3 rounds. Support fixes are never `auto`, even when a redesign would solve them. Stop earlier if a round brings no gain. Then present items tagged `ask user`.
 - Items tagged `ask user` need a decision in both modes: supports, material, fits, budgets, fewer walls, removing features, hollowing, splitting, and reorienting a loaded part.
 - With only a mesh and no source, propose the fixes; do not edit the mesh to pass checks.
 

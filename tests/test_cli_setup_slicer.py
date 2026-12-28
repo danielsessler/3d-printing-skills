@@ -140,11 +140,16 @@ def json_slicer():
     return detected[0]
 
 
+def _any_printer(slicer):
+    names = ProfileIndex(slicer["profile_roots"]).names("machine")
+    return sorted((n for n in names if n.endswith(" 0.4 nozzle")), key=lambda n: (len(n), n))[0].removesuffix(" 0.4 nozzle")
+
+
 def test_profile_resolution_and_selection(json_slicer):
     idx = ProfileIndex(json_slicer["profile_roots"])
     machines = idx.names("machine")
     assert machines
-    machine = select_machine(idx, None, 0.4)
+    machine = select_machine(idx, _any_printer(json_slicer), 0.4)
     assert machine in machines
     resolved = idx.resolve(machine)
     assert resolved.get("type") == "machine"
@@ -158,7 +163,7 @@ def test_profile_resolution_and_selection(json_slicer):
 
 
 def test_configure_and_headless_slice_integration(json_slicer, fixtures, tmp_path):
-    result = configure(backend=json_slicer["backend"], nozzle_mm=0.4, layer_height_mm=0.2, material="pla")
+    result = configure(backend=json_slicer["backend"], printer_name=_any_printer(json_slicer), nozzle_mm=0.4, layer_height_mm=0.2, material="pla")
     assert result["saved"] is True
     assert Path(result["config_path"]).exists()
     cfg = pths.load_config()

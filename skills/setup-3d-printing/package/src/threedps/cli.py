@@ -23,6 +23,15 @@ def _positive_int_arg(value: str) -> int:
     return number
 
 
+def _cutout_shape_arg(value: str) -> str:
+    from .data import normalize_cutout_shape
+
+    try:
+        return normalize_cutout_shape(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _print_json(data: Any) -> None:
     print(json.dumps(data, indent=2))
 
@@ -270,6 +279,13 @@ if __name__ == "__main__":
 '''
 
 
+def _report_is_for(report: Path, model: Path) -> bool:
+    try:
+        return json.loads(report.read_text(encoding="utf-8")).get("file") == str(model)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _load_verify_brief(args: argparse.Namespace, model: Path, out_dir: Path) -> tuple[dict[str, Any], bool]:
     """Brief for one model with command-line overrides, and whether it is new and should be saved."""
     from .brief import load_brief, normalize_brief
@@ -282,6 +298,10 @@ def _load_verify_brief(args: argparse.Namespace, model: Path, out_dir: Path) -> 
         if not args.out:
             # Briefs saved by versions that wrote <stem>.verify/ may hold a safety gate.
             candidates.append(model.parent / f"{model.stem}.verify" / "brief.json")
+            # Before 0.4.0 part.step and part.stl shared one folder; its report tells whose brief it is.
+            shared = out_dir.with_name(model.stem)
+            if shared != out_dir and _report_is_for(shared / "report.json", model):
+                candidates.append(shared / "brief.json")
         existing = next((c for c in candidates if c.is_file()), None)
         if existing is not None:
             brief = load_brief(existing)
@@ -356,7 +376,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             save_brief(brief, out_dir / "brief.json")
         if several:
             # The budget and the one coupon belong to the whole job, not to each piece.
-            brief = {**brief, **dict.fromkeys(BUDGET_FIELDS), "coupon_requested": brief["coupon_requested"] and index == 0}
+            brief = {**brief, **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "coupon_requested": brief["coupon_requested"] and index == 0}
         try:
             reports.append(
                 verify_model(
@@ -657,7 +677,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--material", default=None)
     p.add_argument("--environment", default="indoor")
     p.add_argument("--minimize-material", action="store_true", help="Ask/design for minimum material with symmetrical cut-outs")
-    p.add_argument("--cutout-shape", choices=["organic", "hexagon", "circle", "square"], default=None)
+    p.add_argument("--cutout-shape", type=_cutout_shape_arg, metavar="{organic,hexagon,circle,square}", default=None)
     p.add_argument("--description")
     p.add_argument("--force", action="store_true", help="Rewrite brief.json for an existing job (existing part.py is preserved)")
     p.add_argument("--json", action="store_true")
@@ -707,7 +727,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cell-mm", type=float, default=None, help="Approximate cell size (default 12 cells, 16 skeleton)")
     p.add_argument("--min-cut-area", type=float, default=8.0, help="Skip cut-outs smaller than this area (mm²)")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--shape", choices=["organic", "hexagon", "circle", "square"], default=None, help="Cut-out shape (default: brief cutout_shape or organic/Voronoi)")
+    p.add_argument("--shape", type=_cutout_shape_arg, metavar="{organic,hexagon,circle,square}", default=None, help="Cut-out shape (default: brief cutout_shape or organic/Voronoi)")
     p.add_argument(
         "--style",
         choices=["auto", "cells", "skeleton"],
@@ -775,6 +795,11 @@ def main(argv: list[str] | None = None) -> int:
         if code is None:
             return 0
         return int(code) if isinstance(code, int) else 2
+    from .paths import config_problem
+
+    problem = config_problem()
+    if problem and args.command != "doctor":
+        print(f"warning: {problem}", file=sys.stderr)
     try:
         return int(args.func(args) or 0)
     except SystemExit:

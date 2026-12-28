@@ -48,7 +48,7 @@ The report can still measure/fix geometry, but it caps the verdict at **CAUTION 
 
 ## Material saving rules
 
-- Use the use-case **strength floor** (min wall/perimeters/infill) as a hard lower bound; saving never undercuts it silently.
+- Use the use-case **strength floor** (min wall/perimeters/infill) as a hard lower bound; saving never undercuts it silently. Printing with the minimum perimeters can leave a solid shell thinner than the wall minimum (household: 2 × 0.42 = 0.84 mm against 1.2 mm), so treat it as a real loss of strength and test loaded parts.
 - `efficiency_priority`: `material` or `time` → use `min_perimeters` instead of `recommended_perimeters` and surface floor-preserving savings; `strength_per_gram`/`balanced` → keep recommended walls. Infill is never suggested below the preset floor.
 - Savings levers: orientation/support elimination (largest wins), chamfers/teardrops instead of supports, shell+infill not solid, hollow/trays, split parts, test coupon instead of full reprint.
 - Budgets: `max_material_g`, `max_time_min`, `max_cost` in the brief. Sliced checks use whole-job totals (per-copy × quantity + coupon) and fail the budget when exceeded or when the slicer failed to report measured grams/time; heuristic estimates warn (slice to confirm). `max_cost` requires `material_cost_per_g` (or config `defaults.price_per_g`); without a price it is a warning (CAUTION), not a pass.

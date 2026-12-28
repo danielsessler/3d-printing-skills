@@ -13,11 +13,11 @@ REPORT_NAME = "report.json"
 # intended bodies, budgets, supports consent or strength always needs the user.
 _AUTO_FIXABLE = {
     "MESH-001", "MESH-003", "BED-001", "BED-003", "BED-004", "BED-005",
-    "SUP-001", "SUP-002", "SUP-003", "WALL-001", "WALL-002", "FLOOR-001",
-    "LINT-P001", "LINT-P003", "LINT-P005", "LINT-P006", "LINT-P007",
+    "WALL-001", "WALL-002", "FLOOR-001",
+    "LINT-P001", "LINT-P003", "LINT-P006", "LINT-P007",
 }
 # These fixes may reorient the part, which changes strength across layers.
-_ORIENTATION_FIXES = {"BED-004", "BED-005", "SUP-001", "SUP-002", "SUP-003", "LINT-P005"}
+_ORIENTATION_FIXES = {"BED-004", "BED-005"}
 BUDGET_FIELDS = ("max_material_g", "max_time_min", "max_cost")
 _SEVERITY_ORDER = {"error": 0, "gate": 1, "warning": 2, "info": 3}
 
@@ -175,12 +175,15 @@ def build_improvements(report: dict[str, Any], mode: str) -> list[dict[str, Any]
         items.append(_hollow_item(hollow, loaded))
     walls = material.get("wall_saving")
     if walls:
+        shell = f"{walls['shell_mm']:g} mm of solid shell"
+        if walls["shell_mm"] < walls["min_wall_mm"]:
+            shell += f", less than the {walls['min_wall_mm']:g} mm wall minimum, so infill has to carry more"
         items.append(
             {
                 "id": "SAVE-WALLS",
                 "kind": "saving",
-                "issue": f"Uses {walls['from_perimeters']} walls; the use-case minimum is {walls['to_perimeters']}.",
-                "action": "Set brief.efficiency_priority=material to print at the minimum (less durable, still at the strength floor).",
+                "issue": f"Uses {walls['from_perimeters']} walls; the use-case minimum is {walls['to_perimeters']} ({shell}).",
+                "action": "Set brief.efficiency_priority=material to print at the minimum. Less durable; test loaded parts.",
                 "saves_g": walls["saves_g"],
                 "needs_user": True,
             }
@@ -188,7 +191,7 @@ def build_improvements(report: dict[str, Any], mode: str) -> list[dict[str, Any]
     return items
 
 
-def _change_line(label: str, change: dict[str, Any]) -> str:
+def _change_line(label: str, change: dict[str, Any], sliced_now: bool) -> str:
     if not change["basis"]:
         return f"{label}: material not comparable (no valid measurement in both runs)"
     saved = change["saved_g"]
@@ -199,10 +202,13 @@ def _change_line(label: str, change: dict[str, Any]) -> str:
         text = f"uses {-saved:g} g more{pct}"
     else:
         text = "no material change"
+    basis = change["basis"]
+    if basis == "estimated" and sliced_now:
+        basis = "both estimated, because the earlier run was not sliced; not comparable with the sliced total above"
     minutes = change.get("saved_min")
     if minutes:
         text += f", {abs(minutes):g} min {'faster' if minutes > 0 else 'slower'}"
-    return f"{label}: {text} · {change['from_g']:g} → {change['to_g']:g} g per copy [{change['basis']}]"
+    return f"{label}: {text} · {change['from_g']:g} → {change['to_g']:g} g per copy [{basis}]"
 
 
 def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
@@ -227,10 +233,15 @@ def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
             f"(per copy: part {estimated['part_g']} g, supports {estimated['support_g']} g; coupon {estimated['coupon_g']} g)"
         )
 
+    if report["metrics"].get("unitless_format") and not report["brief"].get("size_mm"):
+        size = " × ".join(f"{v:g}" for v in report["metrics"]["extents_mm"])
+        lines.append(f"Size: {size} mm, assuming the file is in millimetres (this format has no units)")
+
+    sliced_now = bool(sliced and sliced.get("job_total_g") is not None)
     if last:
-        lines += ["", _change_line("Since last run", last)]
+        lines += ["", _change_line("Since last run", last, sliced_now)]
         if first:
-            lines.append(_change_line("Since first run", first))
+            lines.append(_change_line("Since first run", first, sliced_now))
         for fid, message in last["resolved"].items():
             lines.append(f"  no longer reported: {fid} {message}")
         for fid, message in last["new_issues"].items():

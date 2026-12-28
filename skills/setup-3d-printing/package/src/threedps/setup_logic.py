@@ -140,6 +140,8 @@ def configure(
         raise SlicerError(str(exc)) from exc
     if material_key not in materials():
         raise SlicerError(f"Unknown material {material!r}; known: {', '.join(materials())}")
+    if not printer_name and not machine_preset:
+        printer_name = cfg.get("printer", {}).get("name")
     roots = info.get("profile_roots") or []
     extra: dict[str, Any] = {}
     if backend_norm == "prusaslicer":
@@ -213,10 +215,6 @@ def configure(
                 filaments_map[mat_key] = select_filament(index, mat_key, presets["machine"])
             except SlicerError:
                 continue
-        if not printer_name and not machine_preset:
-            extra = {
-                "note": f"No printer hint supplied: auto-selected machine preset {presets['machine']!r} — confirm it with the user."
-            }
     previous_bed_type = cfg.get("slicer", {}).get("bed_type")
     cfg["slicer"] = {
         "backend": backend_norm,
@@ -343,6 +341,15 @@ def doctor(require: str | None = None) -> dict[str, Any]:
             "ok": bool(detected),
             "detail": [{"backend": d["backend"], "path": d["path"], "version": d.get("version")} for d in detected],
             "fix": "Optional for static checks; install a slicer (Bambu Studio, OrcaSlicer or PrusaSlicer) with the user's confirmation to enable READY (sliced).",
+        }
+    )
+    problem = pths.config_problem()
+    checks.append(
+        {
+            "name": "config_readable",
+            "ok": problem is None,
+            "detail": problem or str(pths.config_path()),
+            "fix": "Fix or delete the file. Running `3dps setup configure` keeps a backup and writes a new one.",
         }
     )
     cfg = pths.load_config()
