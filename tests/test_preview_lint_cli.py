@@ -46,6 +46,47 @@ def test_printlint_material_fallback_note(fixtures):
     assert "no 'pa' profile" in res["material_note"]
 
 
+def _hook_stl(path):
+    """Wall hook whose downward lip starts in mid-air, so it needs supports."""
+    import trimesh
+
+    def box(ext, center):
+        return trimesh.creation.box(extents=ext, transform=trimesh.transformations.translation_matrix(center))
+
+    plate = box((30, 6, 40), (0, 3, 20))
+    beam = box((6, 12, 5), (0, -5, 27.5))
+    lip = box((6, 4, 12), (0, -9, 24))
+    trimesh.boolean.union([plate, beam, lip], engine="manifold").export(str(path))
+    return path
+
+
+def _p007_severities(report):
+    return [f["severity"] for f in report["findings"] if f["id"] == "LINT-P007"]
+
+
+def test_allowed_supports_downgrade_printlint_island(tmp_path):
+    hook = _hook_stl(tmp_path / "hook.stl")
+    brief = normalize_brief({"use_case": "household", "material": "pla", "supports_allowed": True})
+    report = verify_model(hook, brief, out_dir=tmp_path / "out", slice_enabled=False)
+    assert _p007_severities(report) == ["warning"]
+    assert report["verdict"] == "CAUTION — TEST FIRST"
+
+
+def test_disallowed_supports_keep_printlint_island_error(tmp_path):
+    hook = _hook_stl(tmp_path / "hook.stl")
+    brief = normalize_brief({"use_case": "household", "material": "pla", "supports_allowed": False})
+    report = verify_model(hook, brief, out_dir=tmp_path / "out", slice_enabled=False)
+    assert _p007_severities(report) == ["error"]
+    assert report["verdict"] == "FAIL"
+
+
+def test_allowed_supports_do_not_excuse_floating_body(fixtures, tmp_path):
+    brief = normalize_brief({"use_case": "household", "material": "pla", "supports_allowed": True})
+    report = verify_model(fixtures["floating"], brief, out_dir=tmp_path / "out", slice_enabled=False)
+    assert "MESH-003" in {f["id"] for f in report["findings"] if f["severity"] == "error"}
+    assert report["verdict"] == "FAIL"
+
+
 def test_verify_model_writes_one_report(fixtures, tmp_path):
     brief = normalize_brief({"use_case": "household", "material": "pla"})
     out = tmp_path / "out"

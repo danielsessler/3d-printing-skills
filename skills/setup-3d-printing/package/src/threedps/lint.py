@@ -63,6 +63,7 @@ def run_printlint(
     nozzle_mm: float = 0.4,
     layer_height_mm: float = 0.2,
     bed_mm: list[float] | None = None,
+    supports: bool = False,
 ) -> dict[str, Any]:
     exe = _printlint_bin()
     if not exe:
@@ -89,6 +90,8 @@ def run_printlint(
     ]
     if bed_mm and len(bed_mm) == 3:
         cmd += ["--bed", f"{bed_mm[0]:g}x{bed_mm[1]:g}x{bed_mm[2]:g}"]
+    if supports:
+        cmd.append("--supports")
     env = dict(os.environ)
     env["PRINTLINT_NO_FEEDBACK_HINT"] = "1"
     try:

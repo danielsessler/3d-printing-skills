@@ -104,6 +104,9 @@ def verify_model(
             raise
     tool_path = temp_stl or file_path
 
+    overhang_area = float((metrics.get("overhang") or {}).get("area_mm2") or 0.0)
+    supports_enabled = bool(effective_brief.get("supports_allowed")) and overhang_area > 1.0
+
     try:
         lint_result = run_printlint(
             tool_path,
@@ -112,13 +115,12 @@ def verify_model(
             nozzle_mm=nozzle,
             layer_height_mm=layer_height,
             bed_mm=bed,
+            supports=supports_enabled,
         )
 
         slice_result: dict[str, Any] | None = None
         slice_attempt: dict[str, Any] | None = None
         if slice_enabled:
-            overhang_area = float((metrics.get("overhang") or {}).get("area_mm2") or 0.0)
-            supports_enabled = bool(effective_brief.get("supports_allowed")) and overhang_area > 1.0
             perimeters = int(preset.get("recommended_perimeters", preset.get("min_perimeters", 2)))
             if effective_brief.get("efficiency_priority") in {"material", "time"}:
                 perimeters = int(preset.get("min_perimeters", perimeters))
