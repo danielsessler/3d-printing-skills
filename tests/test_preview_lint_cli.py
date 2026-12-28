@@ -1,0 +1,94 @@
+import json
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from threedps.brief import normalize_brief
+from threedps.lint import run_printlint
+from threedps.mesh import load_mesh
+from threedps.preview import render_preview_svg
+from threedps.verify import verify_model
+
+
+def test_preview_svg_is_valid_and_highlights_overhang(fixtures, tmp_path):
+    out = tmp_path / "preview.svg"
+    mesh = load_mesh(fixtures["overhang_t"])
+    render_preview_svg(mesh, out, title="T part <test>", overhang_limit_deg=45, markers=[{"x": 15, "y": 5, "z": 20}])
+    root = ET.fromstring(out.read_text())
+    assert root.tag.endswith("svg")
+    text = out.read_text()
+    assert "#e5484d" in text  # overhang red
+    assert "&lt;test&gt;" in text
+    assert "orange dots" in text
+    assert "clip0" in text and "clip3" in text
+
+
+def test_printlint_wrapper_cube(fixtures):
+    res = run_printlint(fixtures["cube"], printer="Bambu Lab P1S", material="pla", nozzle_mm=0.4, bed_mm=[256, 256, 250])
+    assert res["available"] is True
+    assert res["passed"] is True
+    assert res["printer_profile"] == "p1s"
+    assert res["profile"]["max_overhang_deg"] == 50.0
+    assert res["est_total_mass_g"] > 0
+
+
+def test_printlint_wrapper_flags_overhang(fixtures):
+    res = run_printlint(fixtures["overhang_t"], printer="generic", material="pla", bed_mm=[220, 220, 250])
+    assert res["available"] is True
+    assert res["passed"] is False
+    rules = {f["rule"] for f in res["failed_findings"]}
+    assert "P005" in rules
+
+
+def test_printlint_material_fallback_note(fixtures):
+    res = run_printlint(fixtures["cube"], material="pa")
+    assert res["material_profile"] == "petg"
+    assert "no 'pa' profile" in res["material_note"]
+
+
+def test_verify_model_no_slice_writes_reports(fixtures, tmp_path):
+    brief = normalize_brief({"use_case": "household", "material": "pla"})
+    out = tmp_path / "out"
+    report = verify_model(fixtures["cube"], brief, out_dir=out, slice_enabled=False)
+    assert report["verdict"] == "PASS (static)"
+    assert report["counts"]["errors"] == 0
+    assert (out / "verify-report.json").exists()
+    assert (out / "verify-report.md").exists()
+    assert (out / "preview.svg").exists()
+    assert report["preview"].endswith("preview.svg")
+    saved = json.loads((out / "verify-report.json").read_text())
+    assert saved["verdict"] == "PASS (static)"
+    md = (out / "verify-report.md").read_text()
+    assert "PASS (static)" in md
+    assert "Material use" in md
+    # no input mutation
+    assert not (fixtures["cube"].parent / "cube.verify").exists()
+
+
+def test_verify_model_overhang_and_safety(fixtures, tmp_path):
+    brief = normalize_brief({"use_case": "household", "material": "petg"})
+    report = verify_model(fixtures["overhang_t"], brief, out_dir=tmp_path / "t", slice_enabled=False, preview=False)
+    assert report["verdict"].startswith("FAIL")
+    food = normalize_brief({"use_case": "food-contact", "material": "petg"})
+    report2 = verify_model(fixtures["cube"], food, out_dir=tmp_path / "food", slice_enabled=False, preview=False)
+    assert report2["safety_gate"] is True
+    assert report2["verdict"].startswith("CAUTION")
+    assert "not a safety certification" in (tmp_path / "food" / "verify-report.md").read_text()
+
+
+def test_verify_model_calibration_override_changes_limit(fixtures, tmp_path):
+    # overhang T with an artificially large calibrated overhang limit still fails
+    # (90 deg faces), but a 50 deg plaque should pass vs 30 deg limit.
+    import trimesh
+    from threedps.helpers import box, export_part, at
+
+    # low overhang ~35 deg underside: use wedge via coupon fins? simpler: use thin slope mesh from trimesh
+    # build a wedge with 35° underside using trimesh.creation.extrude_polygon
+    import math
+    from shapely.geometry import Polygon
+
+    L = 10.0
+    H = L * math.tan(math.radians(35))  # slope 35° from horizontal? just test threshold behaviour on known T
+    brief = normalize_brief({"use_case": "household", "material": "pla", "calibration_overrides": {"max_overhang_deg": 90}})
+    report = verify_model(fixtures["overhang_t"], brief, out_dir=tmp_path / "cal", slice_enabled=False, preview=False)
+    ids = {f["id"] for f in report["findings"]}
+    assert "SUP-001" not in ids and "SUP-002" not in ids

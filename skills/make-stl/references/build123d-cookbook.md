@@ -1,0 +1,82 @@
+# build123d helper cookbook
+
+Use the shared venv (`<venv>/bin/python`). All helpers are in `threedps.helpers`; dimensions are mm; Z is up. `part.py` lives in the job folder and exports `part.stl` sitting on Z=0.
+
+## Minimal script
+
+```python
+from pathlib import Path
+from threedps.helpers import *
+
+LENGTH, WIDTH, HEIGHT = 40.0, 25.0, 12.0
+HOLE_D = 3.4
+
+def build():
+    body = box(LENGTH, WIDTH, HEIGHT)          # bottom on Z=0, min corner at XY origin
+    body = hole(body, HOLE_D, LENGTH / 2, WIDTH / 2)
+    return body
+
+if __name__ == "__main__":
+    out = Path(__file__).with_name("part.stl")
+    export_part(build(), out)                   # seats on Z=0, writes STL
+    print(check_export(out))
+```
+
+Run `<venv>/bin/python part.py`, then `<venv>/bin/3dps verify part.stl --brief brief.json`.
+
+## Helper reference
+
+| Helper | Effect |
+| --- | --- |
+| `box(lx, ly, lz, centered_xy=False)` | Rectangular solid, bottom at Z=0 |
+| `cylinder(d, h, centered_xy=True)` | Vertical cylinder, bottom at Z=0 |
+| `tube(outer_d, inner_d, h)` | Hollow cylinder |
+| `hole(part, d, x, y, depth=None, z=None)` | Vertical hole: `z=None, depth=None` through all; `z=None, depth=D` blind from bottom; `z=Z, depth=None` through from Z upward; `z=Z, depth=D` blind from Z upward. Rejects non-positive sizes. |
+| `clearance_hole(part, nominal_mm, x, y, clearance_mm=0.2)` | Through-hole sized nominal + 2·clearance |
+| `teardrop_hole(part, d, x, y, z=None, axis="y")` | Horizontal teardrop (45° roof on +Z) along X or Y; `x,y` locate the axis in plan, `z` its height |
+| `tray(inner_x, inner_y, inner_z, wall=2, floor=1.5, lip=0)` | Open-top box, outer bottom Z=0; a `lip>0` fuses into one watertight solid |
+| `tray_lid(inner_x, inner_y, wall=2, thickness=2, clearance=0.25, lip_height=3, tray_wall=2)` | Print-oriented slip lid; flip after printing to fit `tray()` |
+| `bracket_plate(length, width, thickness, hole_d=3.4, holes=None)` | Flat plate with corner holes |
+| `l_bracket(length, height, width, thickness, hole_d=3.4, two_holes=True)` | L-bracket with holes in both legs |
+| `at(shape, x, y, z)` | Translate shape |
+| `seat(shape)` | Drop lowest point to Z=0, XY min to 0 |
+| `bounding_box_mm(shape)` | min/max/size dict |
+| `export_part(shape, path, fmt=None, do_seat=True)` | Export STL/STEP; STL seated Z=0 by default |
+| `check_export(path)` | Load STL + run `analyze_mesh` (watertight, extents, overhang…) |
+
+You can import anything from `build123d` directly too (`from build123d import Axis, fillet, chamfer, Pos, Rot, Plane, ...`). Four-decimal precision: build123d is a real OCCT B-rep kernel, so booleans/fillets are exact; export tessellates to STL.
+
+## Assemblies / multiple parts
+
+- One function/module per part; export separate STLs per part (`export_part` each). Keep assembly transforms separate for reference; STL files should contain one part each (unless intentional print-in-place).
+- For mating parts, make the pocket slightly larger than the mating solid using `clearance` variables; add an `eps = 0.01` overlap for booleans so coplanar faces don't create non-manifold results.
+
+## Common patterns
+
+```python
+# Clearance hole + counterbore (screw head sits below top)
+body = clearance_hole(body, 3.0, x, y, clearance_mm=0.2)
+body = hole(body, 6.4, x, y, depth=2.5, z=HEIGHT - 2.5)
+
+# Horizontal hole through a wall, self-supporting roof
+body = teardrop_hole(body, 6.0, x=LENGTH / 2, y=WIDTH / 2, z=HEIGHT / 2, axis="x")
+
+# Rounded corners / chamfer using build123d directly on selected edges
+from build123d import Axis, fillet, chamfer
+# Example: fillet the vertical corner edges of a box
+vertical = body.edges().filter_by(Axis.Z)
+body = fillet(vertical, radius=3.0)   # keep radius < half the smallest side
+# Or chamfer selected edges (e.g. 0.6 mm to avoid elephant's foot / sharp edges)
+body = chamfer(body.edges().filter_by(Axis.Z), length=0.6)
+```
+
+## Pitfalls
+
+- `hole()` cutter is vertical (Z). For a hole along X/Y use `teardrop_hole` or construct a rotated cylinder with build123d and subtract it; ensure the cutter protrudes past both faces by ≥0.2 mm.
+- Two solids sharing exactly one face can produce non-manifold results: overlap them by `eps` (e.g. `0.01–0.2 mm`) before adding/subtracting.
+- Thin features below the use-case floor will be flagged by verify; use the preset floors instead of guessing.
+- Don't leave floating parts: every body needs a path/contact to the bed unless supported.
+- Export STL in print orientation, seated at Z=0; `export_part` does this. An explicit `fmt` must agree with the file suffix (`export_part(p, "x.stl", fmt="step")` raises). Check `check_export(out)["watertight"]` and extents against intent before verifying.
+- Helper functions reject non-positive/non-finite dimensions, `tube` with inner ≥ outer, bracket holes outside the plate, and `l_bracket` holes that do not fit; `mesh_ops` refuses overwriting input files, non-positive/NaN scales, out-of-range orientation indices and empty booleans.
+- Large `$fn`/tessellation isn't a knob here; build123d exports smooth curved surfaces by default. Huge models with >500k triangles are slow in printlint — keep parts reasonably coarse (default STL export is fine).
+- Don't edit the mesh to pass verify; change the parametric source and re-export.

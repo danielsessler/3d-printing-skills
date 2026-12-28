@@ -1,0 +1,130 @@
+# 3d-printing-skills
+
+Agent skills for **creating new printable STL files** and **verifying whether a print will succeed** for its actual use case — while using as little material as is safely possible. FDM only (v1), local-only, headless, cross-agent `SKILL.md` layout.
+
+## Skills
+
+| Skill | What it does |
+| --- | --- |
+| [`setup-3d-printing`](skills/setup-3d-printing/SKILL.md) | Bootstraps the shared Python env, detects installed slicers (**Bambu Studio, OrcaSlicer, PrusaSlicer**) and real machine/process/filament presets, writes user-level config. Asks before any system install; never hardcodes hardware. |
+| [`make-stl`](skills/make-stl/SKILL.md) | Intake → `print-brief.json` → parametric `build123d` source (`part.py`) → print-oriented STL seated at Z=0 → material-saving pass → verification before handoff; also edits existing scripts/STLs. |
+| [`verify-print`](skills/verify-print/SKILL.md) | Standalone checks on STL/3MF/OBJ/PLY/STEP: mesh/bed/overhang/thin-wall/fits/use-case/material/safety, material-saving report, previews, optional headless slicing for a **READY (sliced)** verdict. |
+
+Shared engine: one Python package (`threedps`, console command `3dps`) bundled in the setup skill and installed into a user-level venv — so the skills stay portable and work from any project.
+
+## Install
+
+**Any agent** (Claude Code, OpenCode, Codex, Cursor, …) using the Vercel skills CLI, or copy the skill folders into your agent's skills directory:
+
+```bash
+npx skills add danielsessler/3d-printing-skills
+```
+
+Or copy `skills/<name>/` into your agent's skills folder (for this environment: `~/.agents/skills/`).
+
+Then ask the agent to run **setup-3d-printing** (or run it yourself):
+
+```bash
+python3 skills/setup-3d-printing/scripts/setup.py
+```
+
+It creates `~/.local/share/3d-printing-skills/venv` (Python 3.12 via `uv`; `printlint` pinned to git tag v0.7.0, the other dependencies use bounded version ranges: build123d, trimesh, manifold3d, numpy, scipy, rtree, lxml), installs `3dps`, and reports detected slicers. `doctor` distinguishes engine health (`ok`) from `sliced_ready` (slicer installed + workshop configured); static verification works without a slicer. Then configure the workshop with the agent (or directly):
+
+```bash
+<venv>/bin/3dps setup detect --json
+<venv>/bin/3dps setup presets --backend <backend> --kind machine --match "<printer>"
+<venv>/bin/3dps setup configure --backend <backend> --printer "<printer model>" --nozzle 0.4 --material pla --bed-type "Textured PEI Plate"
+```
+
+Ask before installing a slicer. Use an already-installed one; only install OrcaSlicer if none exists and the user has no preference.
+
+## Usage
+
+```bash
+# Create a job folder (brief.json + parametric part.py)
+3dps init-job cable-clip --use-case dirty-workshop --material petg
+# edit part.py, then:
+<venv>/bin/python print-jobs/cable-clip/part.py
+<venv>/bin/3dps verify print-jobs/cable-clip/part.stl --brief print-jobs/cable-clip/brief.json
+
+# Verify an existing model (standalone)
+3dps verify bracket.stl --use-case mechanical-load --material petg --slicer auto
+
+# Static only / no slicing
+3dps verify part.stl --no-slice
+```
+
+Verification writes `<file-dir>/<stem>.verify/` (or `--out DIR`):
+`verify-report.json`, `verify-report.md`, `preview.svg`; when sliced also `ready.3mf`, `plate_1.gcode`/`ready.gcode`, `result.json`.
+
+**Verdicts / exit codes**: `READY (sliced)` or `PASS (static)` → 0; `CAUTION — TEST FIRST` → 1; `FAIL` → 2.
+
+| Tier | Meaning |
+| --- | --- |
+| `FAIL` | Won't print / fails the use case: broken/non-volume mesh, too big, floating bodies, body mismatch, supports required but not allowed, walls below floor, fit too tight, slice failed, whole-job budget exceeded (sliced) |
+| `CAUTION — TEST FIRST` | Printable but uncertain or suboptimal: supports allowed/costed (including `SUP-001` after a supported slice), long bridges, marginal walls, material mismatch, uncalibrated/declared fits, slicer warnings, heuristic or unverified budget overrun, slicer missing grams/time, thin-wall check failed, printlint error, **or any safety gate** (a ceiling, never a pass) |
+| `PASS (static)` | Static checks pass, not sliced (or slice unavailable due to preset/config mismatch) — never "will print" |
+| `READY (sliced)` | Static pass + slice succeeded with **validated** real presets + G-code readback confirms requested supports/settings + measured grams/time reported + no warnings + whole-job totals within budget + no safety gate |
+
+Safety gates (food, child toys, medical, mains, pressure, overhead, safety-critical) always cap the verdict at CAUTION and never certify — CAUTION from a gate is not a passing grade. Geometry checks are heuristics; physical strength/fit/safety still require real testing.
+
+**Slicer honesty**: before slicing, presets are validated against the brief (printer, nozzle, compatibility, filament type); mismatches skip slicing (static verdict) rather than slicing a different machine. Each slice runs in a fresh staging directory so stale G-code can never produce READY, and the G-code config block is read back to confirm requested supports/perimeters/infill/layer height. Bambu Studio/OrcaSlicer bed type defaults to `Textured PEI Plate` (configurable). Reports include `profiles_used`, effective settings, bed type and whole-job totals.
+
+### Material saving & use cases
+
+Every brief carries use case, environment, load/abuse, safety, printer/nozzle/material, supports allowed, fits, quantities, budgets (`max_material_g`, `max_time_min`, `max_cost` + optional `material_cost_per_g`) and efficiency priority. Presets:
+`decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`.
+
+Both skills run a material-saving pass: avoid supports by geometry, shell+infill instead of solid, classify true bridges vs cantilevers, report estimated/sliced grams (part + supports + purge + coupon) and time, show trade-offs, and **never silently go below the use-case strength floor** (no infill-below-floor tips). Whole-job budgets count quantity × per-copy + coupon; when slicing is available the generated coupon is sliced too. Unmeasured budgets/price cap at CAUTION.
+
+### Calibration
+
+```bash
+3dps coupon --out print-jobs/cable-clip/coupon.stl     # clearance holes, wall tabs, bridge, overhang fins
+3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "PETG, 0.4 nozzle"
+3dps calibrate show
+```
+
+User calibration overrides built-in heuristics (clearance/overhang; flow multiplier applied when slicing; `shrinkage_pct` recorded for reference only; material/use-case tags are history metadata). Inputs are validated: NaN/bool-string/negative values are rejected.
+
+## Where state lives
+
+| Purpose | Default | Env override |
+| --- | --- | --- |
+| User config (printer, slicer presets, calibration) | `~/.config/3d-printing-skills/` | `THREEDPS_CONFIG_DIR` |
+| Shared data/venv | `~/.local/share/3d-printing-skills/` | `THREEDPS_DATA_DIR` |
+| Shared venv | `<data>/venv` | `THREEDPS_VENV` |
+
+The repo ships defaults/references/skills/scripts only; no personal setup is baked in.
+
+## Layout
+
+```
+skills/
+  setup-3d-printing/
+    SKILL.md
+    scripts/setup.py                  # stdlib-only bootstrap (uv, venv, pip install)
+    package/                          # shared threedps engine + data (pyproject)
+    references/config-and-profiles.md, slicers.md
+  make-stl/
+    SKILL.md
+    references/design-rules.md, build123d-cookbook.md, materials-and-use-cases.md
+  verify-print/
+    SKILL.md
+    references/verification-guide.md, materials-and-use-cases.md
+tests/                                # pytest + generated synthetic STL fixtures
+```
+
+## Development
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -e skills/setup-3d-printing/package pytest
+.venv/bin/pytest
+```
+
+Tests cover mesh measurements, fixtures (good cube, missing face, flipped normal, thin wall, overhang T, floating island, bed overflow, multi-body), use-case/material/safety/budget rules, material estimate, coupons, helpers, previews, CLI, and an optional real-slicer integration test that runs when a slicer is installed.
+
+## Licence
+
+MIT. Built on ideas and public references from MIT-licensed projects (printlint, stl-doctor, pre-3d-print-check, print3d-designer) and the structure of 3dp6-print-workflows (reference only; non-commercial — no code copied).

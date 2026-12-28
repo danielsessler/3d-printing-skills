@@ -1,0 +1,94 @@
+# Config, paths and profiles
+
+All state is user-level so the skills work from any project directory. Nothing in the repo assumes a specific printer or slicer.
+
+## Paths
+
+| Purpose | Default | Override env var |
+| --- | --- | --- |
+| Config dir | `~/.config/3d-printing-skills/` | `THREEDPS_CONFIG_DIR` |
+| Data dir | `~/.local/share/3d-printing-skills/` | `THREEDPS_DATA_DIR` |
+| Shared venv | `<data dir>/venv` | `THREEDPS_VENV` |
+| Config file | `<config dir>/config.json` | — |
+
+Environment variable names must start with a letter (shell limitation), hence `THREEDPS_*`.
+
+## `config.json` schema (v1)
+
+```json
+{
+  "schema_version": 1,
+  "printer": {
+    "name": "<printer model>",
+    "bed_mm": [256.0, 256.0, 250.0],
+    "nozzle_mm": 0.4,
+    "calibrated": false
+  },
+  "slicer": {
+    "backend": "bambu-studio",
+    "path": "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio",
+    "version": "02.09.02.65",
+    "profile_roots": ["/Applications/BambuStudio.app/Contents/Resources/profiles", "..."],
+    "presets": {
+      "machine": "<machine preset name>",
+      "process": "<process preset name>",
+      "filament": "<filament preset name>"
+    },
+    "filaments": {
+      "pla": "<pla preset name>",
+      "petg": "<petg preset name>"
+    }
+  },
+  "materials_available": ["abs", "asa", "pa", "pc", "petg", "pla", "tpu"],
+  "calibration": {
+    "clearance_mm": {"snug": 0.15},
+    "shrinkage_pct": 0.0,
+    "max_overhang_deg": null,
+    "flow_multiplier": 1.0,
+    "measurements": []
+  },
+  "defaults": {
+    "layer_height_mm": 0.2,
+    "supports_allowed": false,
+    "efficiency_priority": "balanced",
+    "material": "pla"
+  }
+}
+```
+
+Notes:
+- `printer.bed_mm` is derived from the selected machine preset's `printable_area` and `printable_height` (fallback `[220, 220, 250]`).
+- `slicer.presets` are real preset names from the installed slicer. `slicer.filaments` maps each supported material to a compatible filament preset; `verify` uses it when the brief material changes, or auto-selects another compatible one.
+- `calibration.*` overrides engine defaults (clearances by fit kind, overhang limit, etc.).
+- No config file yet? `verify` and `make-stl` still work with generic defaults (`[220,220,250]` bed, no slice → max `PASS (static)`).
+
+## How setup finds things (generic, no hardcoded hardware)
+
+Detection checks standard application paths and `PATH` per backend, then collects preset roots:
+
+- **Bambu Studio** (macOS app `/Applications/BambuStudio.app`):
+  - app profiles: `Contents/Resources/profiles` (vendor bundles, base/template profiles)
+  - user system cache: `~/Library/Application Support/BambuStudio/system`
+  - user presets: `~/Library/Application Support/BambuStudio/user/*/`
+  - Linux equivalents under `~/.config/BambuStudio`; binary names `bambu-studio`/`BambuStudio`.
+- **OrcaSlicer**: `/Applications/OrcaSlicer.app`, `~/Library/Application Support/OrcaSlicer` (or `~/.config/OrcaSlicer`), binary `orca-slicer`/`OrcaSlicer`.
+- **PrusaSlicer**: `/Applications/PrusaSlicer.app` or `prusa-slicer`; v1 expects explicit `.ini` preset paths in `setup configure`.
+
+## Preset resolution (Bambu Studio / OrcaSlicer)
+
+Profile JSON files use `inherits` and `include` chains (e.g. a filament inherits `Bambu PLA Basic @base`, which inherits `fdm_filament_pla`, and includes a template). The engine indexes all JSON presets from the roots (later roots override earlier same-name entries) and flattens each profile recursively before handing it to the slicer CLI, so density, temperatures, machine geometry and process settings are fully resolved.
+
+Selection:
+- **machine**: matched to `--printer` tokens + nozzle (e.g. `<printer model>` + 0.4 → its 0.4-nozzle machine preset).
+- **process**: layer height + nozzle + **`compatible_printers` contains the chosen machine preset** (so a printer picks the process profile explicitly compatible with its machine preset). Prefers "Standard".
+- **filament**: material name + `compatible_printers` contains machine; prefers Basic/Generic presets, avoids Matte/Silk/CF/support unless explicitly chosen.
+
+You can always pin explicit names or paths via `3dps setup configure --machine-preset ... --process-preset ... --filament-preset ...`.
+
+## Listing presets
+
+```bash
+3dps setup presets --backend <backend> --kind machine --match "<printer>"
+3dps setup presets --backend orcaslicer --kind filament --match "PETG"
+3dps setup presets --backend prusaslicer
+```

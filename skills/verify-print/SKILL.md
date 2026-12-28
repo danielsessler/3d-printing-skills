@@ -1,0 +1,114 @@
+---
+name: verify-print
+description: Check an STL, 3MF, OBJ or STEP model before printing — mesh validity, overhangs/supports, thin walls, bed fit/contact, fits, use-case and material suitability, safety gates, material-saving report, and optional headless slicing (Bambu Studio, OrcaSlicer, PrusaSlicer) for a slice-verified READY verdict. Use when the user asks "will this print?", to review a model before printing, or after any model change.
+license: MIT
+---
+
+# Verify a print
+
+Give an honest, use-case-aware answer to **"will this print?"** — without claiming geometry checks prove success or safety. Works standalone on existing STL/3MF/OBJ/PLY/STEP files and is the required gate for `make-stl`.
+
+## Preconditions
+
+Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
+
+```bash
+<venv>/bin/3dps doctor
+```
+
+- If the environment is missing → run `setup-3d-printing`. `doctor` reports `ok` (static engine usable) separately from `sliced_ready` (slicer + workshop configured).
+- If no slicer is configured → you can still verify statically (best verdict `PASS (static)`); `READY (sliced)` needs an installed slicer + validated presets. Never install another slicer automatically; ask first, and only install OrcaSlicer if no slicer exists and the user has no preference.
+- Static verification works without configuring a slicer; do not block baseline checks on setup of sliced verification unless the user wants READY.
+
+## 1. Brief (use case first!)
+
+If a `brief.json` beside the model or in `<file-dir>/<stem>.verify/` exists, **verify that it is the current brief for this part** before reusing it (the CLI discovers and uses it automatically when `--brief` is omitted; it never overwrites an existing saved brief). If flags like `--use-case/--material/--printer` override a saved brief, report the effective values; the saved file is left untouched. Otherwise create a brief with defaults and explicit assumptions, asking the user **at most 3 blocking questions** (with recommended answers):
+
+- Use case: `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy rules), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. (Aliases accepted.)
+- Environment / max temperature; load type and direction (`xy`/`z`).
+- Printer/nozzle/material (or auto-recommend by use case), supports allowed? (default **no**), dimensions/fits/moving parts, quantity, material/time budget, safety category.
+
+Don't assume a joint's purpose or a material's fitness silently. Strings like `"false"` are parsed as booleans; invalid types/NaN/empty non-object briefs are rejected with exit 2 before creating job artifacts. See `3dps presets --json` for the exact use-case and material tables.
+
+## 2. Run verification
+
+```bash
+<venv>/bin/3dps verify <file> [--brief brief.json] [--out DIR] [--slicer <backend>]
+```
+
+Useful flags: `--no-slice` (static only), `--no-preview`, `--use-case`, `--material`, `--printer`, `--json`, `--timeout`.
+
+- Default output: `<file-dir>/<stem>.verify/` with `verify-report.json`, `verify-report.md`, `preview.svg`, and — when sliced — `ready.3mf`, `plate_1.gcode`/`ready.gcode`, `result.json` (input never modified). Re-running verify removes stale generated slice artifacts first and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
+- **Exit codes**: `0` READY/PASS, `1` CAUTION, `2` FAIL (or unreadable input). Use them for gating. **Always read the newly written report/JSON even when exit code is 1 or 2** — the verdict and fixes are in the findings; a traceback-free exit 2 from bad input/brief creates no report.
+- `--json` prints the full report object (brief, verdict, findings, metrics, lint, slice, material report, coupon, calibration). `slice` includes `profiles_used`, `effective_settings` read back from G-code, requested settings, bed type and whole-job totals.
+- Less common input formats (STEP, 3MF with units, OBJ with UV seams, PLY) are normalized to mm and sliced/linted from the exact measured geometry; inch 3MF is converted (not read as mm).
+
+### When supports are needed
+
+Supports are **avoided by default**. If non-bridge overhangs exceed the limit:
+- supports not allowed → **FAIL** with redesign/orientation fix hints; offer to redesign or ask the user whether supports are acceptable. If the user already explicitly refused supports for this part, do not immediately push again — present redesign options first.
+- supports allowed → the slice enables supports (with the support threshold set from the overhang limit) and reports their material/time cost. **`SUP-001` is still a warning after a supported slice**, so a supported print stays `CAUTION — TEST FIRST` (not READY) until supports are removed or another acceptable path is agreed. State that explicitly.
+- True bridges (horizontal spans between opposing supports) are classified separately from cantilevers; short bridges within the guideline are reported without failing; bridges longer than the threshold warn (`SUP-003`). Cantilevered ceilings still require support.
+Never enable supports without the user's confirmation (`brief.supports_allowed = true`).
+
+### Slicer backends
+
+`--slicer auto` uses the configured backend; or pass `bambu-studio`, `orcaslicer`, `prusaslicer`. Detection and preset selection are generic (from setup); different backends are supported behind one adapter.
+
+- Presets are **validated** before slicing: printer model, nozzle, machine/process compatibility and filament type must match the brief. A mismatch (e.g. brief asks for a different printer than configured, or a PA preset resolves to a support filament) does **not** silently slice something else: the slice is skipped with `slice_attempt.available=false` and the report explains why, staying at static verdict. The report never claims READY for a different printer/material than requested.
+- Bambu Studio/OrcaSlicer use the configured bed type (default `Textured PEI Plate`); layer height overrides the nearest compatible process profile; supports readback must match the requested on/off consent or the slice fails.
+- PrusaSlicer v1 requires explicit absolute `.ini` paths; missing presets, material mismatch, or an effective G-code config block that contradicts requested supports/infill/perimeters/layer height causes the slice to be unavailable/failed rather than a false READY.
+- Slicing is local only — never send a job to a printer.
+
+## 3. Understand the verdict
+
+| Verdict | Meaning |
+| --- | --- |
+| **FAIL** | Something blocks a successful print/use: broken mesh/non-volume, too big, floating bodies, body-count mismatch, supports required but not allowed, walls below floor (below nozzle on >1% of wall area/samples, or below use-case floor on >2%), fit too tight, slicing failed, budget exceeded (sliced). Fix first. |
+| **CAUTION — TEST FIRST** | Printable but uncertain or suboptimal: supports allowed/costed (**including `SUP-001` after a supported slice**), long bridges, marginal walls, material not ideal for use case, declared fits inside heuristic range but uncalibrated, slicer warnings, heuristic/unverified budget overrun, slicer not reporting grams/time, thin-wall check failed, printlint error, or **any safety gate**. Print a test coupon / verify physically. |
+| **PASS (static)** | All static checks passed, no slicing done (no slicer/`--no-slice`, or slice unavailable due to config/preset mismatch). Never call this "will print" — fit/strength/time remain unverified. |
+| **READY (sliced)** | Static checks passed + headless slice succeeded with validated real presets + G-code readback confirms requested supports/settings + measured grams/time reported + no warnings + whole-job totals within budget + no safety gate. Still not a guarantee of physical strength/fit. |
+
+**Safety gate (ceiling, not a passing grade; always caps at CAUTION, never READY):** food contact, child toys, medical, mains electricity, pressure, overhead/public loads, safety-critical. Say clearly that FDM prints are not certified for these uses; recommend certified materials/processes or professional testing. Geometry checks may still be useful, but never certify safety. A CAUTION caused by a safety gate is not "mostly passed" — it is uncertifiable by this workflow.
+
+### What is checked
+
+- Mesh: readable, watertight, consistent winding, bodies count (vs declared `bodies`), floating components, plausible units, bed fit/rotation, seated at Z=0, bed contact area.
+- Supports/overhangs: non-bridge overhang area beyond material/calibration limit (with 0.5° float tolerance so exact 45° chamfers pass), worst angle, estimated support footprint/grams; true bridges classified by opposing supports with span vs guideline; candidate orientations (deduplicated).
+- Walls: inward ray-cast wall thickness vs nozzle and use-case floor, sampled from largest faces first and weighted by face area; spots listed; failed measurement caps at CAUTION.
+- Fits: declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; missing measurements → test coupon; measured fit inside heuristic range without printer calibration → warning + coupon.
+- Material/use case: material recommendation, UV/outdoor and hot/dishwasher service-temperature limits, wet/chemical notes, impact/brittleness for rough use, load-direction vs layer lines.
+- **printlint** cross-check (MIT v0.7.0): independent evidence; extra findings are included, duplicates collapsed; a printlint execution error is reported (`LINT-ERR`) and caps at CAUTION rather than looking clean.
+- **Material-saving pass**: heuristic grams (part + supports + purge + coupon) and time, plus **sliced measured** per-copy grams/time and whole-job totals (`per-copy × quantity + coupon`); budgets checked against the **same job scope** (`max_material_g`, `max_time_min`, `max_cost` with `material_cost_per_g` or config `defaults.price_per_g`). Unmeasured budgets or missing price are warnings (CAUTION), never silent passes. Savings tips never go below the use-case floors (e.g. no lowering infill below the preset floor). Present trade-offs, never silently weaken the part.
+
+Pictures (`preview.svg`, red overhang faces, orange problem spots) confirm the numbers; **numbers decide** — never conclude "looks fine" from an image.
+
+## 4. Coupons and calibration
+
+If the report recommends a test coupon or declared fits/strength/heat are uncertain:
+
+```bash
+<venv>/bin/3dps coupon --out <job-or-verify-dir>/coupon.stl
+```
+
+Then after printing/measuring, record the result into user config so future reports improve:
+
+```bash
+<venv>/bin/3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "PETG on my printer, 0.4 nozzle"
+<venv>/bin/3dps calibrate record --max-overhang-deg 50 --shrinkage-pct 0.3
+<venv>/bin/3dps calibrate show
+```
+
+Coupon material counts toward the budget trade-off; mention it. When slicing is available and `coupon_requested` is true, the generated coupon is sliced (no supports) so its measured grams/time join the job totals; otherwise a heuristic estimate of the actual coupon geometry is used. User calibration overrides defaults for clearance/overhang and flow (applied to slicer flow ratio); `shrinkage_pct` is recorded for reference only and `--material/--use-case` are history metadata today.
+
+## 5. Report to the user
+
+Lead with the verdict. Then:
+1. Blocking errors first (with exact locations and fixes), then warnings/cautions, then notes.
+2. Key numbers: size, bed fit, overhangs mm², bridge spans, thinnest wall, body count, material name.
+3. Material/time: heuristic vs sliced (per copy + job total), supports cost, budget status and price basis, savings suggestions and what each trades off.
+4. Safety gate note if active (ceiling, not a pass).
+5. Artifact paths (reports, preview, sliced 3MF/G-code) and what remains unverified (strength, certification, fit if no coupon); mention preset identity/bed type/effective settings readback for sliced runs and any slice skipped due to preset mismatch.
+6. If verdict is not READY, say exactly what would raise it (fix geometry, remove supports/confirm them, fix preset mismatch and slice with the configured slicer, test coupon, add price per gram to verify cost).
+
+See `references/verification-guide.md` and `references/materials-and-use-cases.md` for thresholds, limits and material data.

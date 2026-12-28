@@ -1,0 +1,1019 @@
+"""Use-case, material, safety, budget and verdict rules.
+
+Turns measured mesh facts + brief + config (+ optional slice result) into
+graded findings, a verdict tier and a material-saving report.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .brief import normalize_material
+from .data import material_info, materials, use_case_info
+
+TIER_FAIL = "FAIL"
+TIER_CAUTION = "CAUTION — TEST FIRST"
+TIER_PASS = "PASS (static)"
+TIER_READY = "READY (sliced)"
+DEFAULT_MAX_BRIDGE_MM = 20.0
+
+
+def _merge_calibration(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base or {})
+    for key, value in (extra or {}).items():
+        if key == "clearance_mm" and isinstance(value, dict):
+            merged = dict(out.get("clearance_mm") or {})
+            merged.update(value)
+            out["clearance_mm"] = merged
+        elif value is not None:
+            out[key] = value
+    return out
+
+FIT_TOLERANCES_MM = {
+    # per-side clearance ranges for desktop FDM, heuristic defaults
+    "press": (0.0, 0.05),
+    "snug": (0.05, 0.15),
+    "removable": (0.15, 0.30),
+    "sliding": (0.20, 0.40),
+    "rotating": (0.25, 0.50),
+}
+
+SAFETY_TEXT = {
+    "food": "Food contact: FDM layer lines are porous and most filaments/additives are not food-certified. Do not certify as food-safe; use a certified material/coating or another process.",
+    "child": "Child use: 3D prints are not certified toy-safe (e.g. EN 71 / ASTM F963). Check for small detachable parts and sharp points; do not approve as child-safe.",
+    "medical": "Medical use: not biocompatible or sterilisation-certified. Do not rely on this print for medical use.",
+    "mains": "Mains electricity: printed parts are not certified electrical insulation/enclosures. Do not use for mains-powered assemblies without certified components.",
+    "pressure": "Pressure: FDM parts are not certified pressure vessels and can fail unpredictably.",
+    "overhead": "Overhead/public load: layer adhesion and fatigue are unverified; a failure could injure someone.",
+    "safety-critical": "Safety-critical use: geometry checks cannot certify strength or safety. Independent engineering and physical testing are required.",
+}
+
+
+def _finding(
+    findings: list[dict[str, Any]],
+    *,
+    fid: str,
+    severity: str,
+    category: str,
+    message: str,
+    fix: str | None = None,
+    location: Any = None,
+    source: str = "3dps",
+) -> None:
+    findings.append(
+        {
+            "id": fid,
+            "severity": severity,  # error | warning | info | gate
+            "category": category,
+            "message": message,
+            "fix": fix,
+            "location": location,
+            "source": source,
+        }
+    )
+
+
+def _effective_material(brief: dict[str, Any], preset: dict[str, Any]) -> tuple[str, bool]:
+    """Return (material key, chosen_automatically)."""
+    if brief.get("material"):
+        return brief["material"], False
+    prefs = preset.get("material_preferences") or ["pla"]
+    return prefs[0], True
+
+
+def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: list[dict[str, Any]]) -> bool:
+    """Validate declared clearances; return True if a test coupon is advised."""
+    coupon = False
+    clearances = brief.get("clearances") or []
+    cal_clear = (config_cal or {}).get("clearance_mm") or {}
+    for idx, entry in enumerate(clearances):
+        if not isinstance(entry, dict):
+            _finding(
+                findings,
+                fid=f"FIT-{idx}",
+                severity="warning",
+                category="fits",
+                message="Clearance entry is not an object; expected {name, kind, measured_mm}.",
+            )
+            continue
+        name = entry.get("name") or f"fit {idx + 1}"
+        kind = str(entry.get("kind") or "").lower()
+        measured = entry.get("measured_mm")
+        if kind in FIT_TOLERANCES_MM and isinstance(measured, (int, float)):
+            low, high = FIT_TOLERANCES_MM[kind]
+            calibrated = isinstance(cal_clear.get(kind), (int, float))
+            if calibrated:
+                target = float(cal_clear[kind])
+                low, high = max(0.0, target - 0.05), target + 0.05
+            if measured < low:
+                _finding(
+                    findings,
+                    fid=f"FIT-{idx}",
+                    severity="error",
+                    category="fits",
+                    message=f"{name}: measured per-side clearance {measured:.2f} mm is below the {kind} range ({low:.2f}–{high:.2f} mm).",
+                    fix=f"Increase the gap to about {low:.2f}–{high:.2f} mm per side, or print a test coupon.",
+                )
+                coupon = True
+            elif measured > high:
+                _finding(
+                    findings,
+                    fid=f"FIT-{idx}",
+                    severity="warning",
+                    category="fits",
+                    message=f"{name}: measured per-side clearance {measured:.2f} mm is looser than the {kind} range ({low:.2f}–{high:.2f} mm).",
+                    fix=f"Tighten to about {low:.2f}–{high:.2f} mm per side if the fit matters.",
+                )
+            elif not calibrated:
+                _finding(
+                    findings,
+                    fid=f"FIT-{idx}-CAL",
+                    severity="warning",
+                    category="fits",
+                    message=f"{name}: measured per-side clearance {measured:.2f} mm is inside the heuristic {kind} range ({low:.2f}–{high:.2f} mm), but this printer/material is not calibrated.",
+                    fix="Print a test coupon to confirm the fit; record it with `3dps calibrate record --clearance-kind "
+                    + kind
+                    + " --measured-mm <value>`.",
+                )
+                coupon = True
+        elif kind in {"press", "snug", "removable", "sliding", "rotating"} and not isinstance(measured, (int, float)):
+            _finding(
+                findings,
+                fid=f"FIT-{idx}",
+                severity="warning",
+                category="fits",
+                message=f"{name}: {kind} fit declared but no measured clearance was provided.",
+                fix="Measure the per-side clearance and add measured_mm to the brief; print a test coupon when unsure.",
+            )
+            coupon = True
+        else:
+            _finding(
+                findings,
+                fid=f"FIT-{idx}",
+                severity="info",
+                category="fits",
+                message=f"{name}: clearance recorded without a recognised fit check (kind={kind!r}, measured={measured!r}).",
+            )
+    return coupon
+
+
+def estimate_material(
+    metrics: dict[str, Any],
+    material_key: str,
+    *,
+    nozzle_mm: float,
+    perimeters: int,
+    infill_pct: float,
+    quantity: int = 1,
+    coupon_requested: bool = False,
+    coupon_g: float = 0.0,
+    coupon_time_min: float = 0.0,
+) -> dict[str, Any]:
+    """Heuristic filament/time estimate from mesh volume, surface area and supports."""
+    mat = material_info(material_key) or {"density_g_cm3": 1.24, "name": material_key}
+    density = float(mat.get("density_g_cm3", 1.24))
+    volume = float(metrics.get("volume_mm3") or 0.0)
+    area = float(metrics.get("surface_area_mm2") or 0.0)
+    line_width = max(nozzle_mm * 1.05, 0.25)
+    shell_thickness = perimeters * line_width
+    shell_vol = min(volume, area * shell_thickness * 0.9)
+    interior = max(0.0, volume - shell_vol)
+    infill_vol = interior * (infill_pct / 100.0)
+    part_vol = shell_vol + infill_vol
+    support_vol = float((metrics.get("overhang") or {}).get("estimated_support_volume_mm3") or 0.0)
+    purge_g = 0.0
+    part_g = part_vol * density / 1000.0
+    support_g = support_vol * density / 1000.0
+    total_one = part_g + support_g + purge_g
+    total_g = total_one * quantity + (float(coupon_g) if coupon_requested else 0.0)
+    # Effective plastic throughput ~5 mm3/s on a typical modern FDM printer.
+    time_one_min = (part_vol + support_vol) / 5.0 / 60.0
+    total_time_min = time_one_min * quantity + (float(coupon_time_min) if coupon_requested else 0.0)
+    return {
+        "method": "heuristic",
+        "note": "Heuristic estimate from mesh volume/surface area and use-case settings; typically ±20-30%. Slice for measured values.",
+        "material": material_key,
+        "density_g_cm3": density,
+        "settings_used": {
+            "perimeters": perimeters,
+            "infill_pct": infill_pct,
+            "line_width_mm": round(line_width, 3),
+            "quantity": quantity,
+            "coupon_requested": coupon_requested,
+        },
+        "part_g": round(part_g, 2),
+        "support_g": round(support_g, 2),
+        "purge_g": round(purge_g, 2),
+        "coupon_g": round(float(coupon_g) if coupon_requested else 0.0, 2),
+        "per_unit_g": round(total_one, 2),
+        "total_g": round(total_g, 2),
+        "time_min": round(total_time_min, 1),
+        "volumes_mm3": {
+            "part": round(part_vol, 1),
+            "support": round(support_vol, 1),
+            "solid": round(volume, 1),
+        },
+    }
+
+
+def _savings_tips(
+    metrics: dict[str, Any],
+    preset: dict[str, Any],
+    brief: dict[str, Any],
+    estimate: dict[str, Any],
+) -> list[str]:
+    tips: list[str] = []
+    density = estimate["density_g_cm3"]
+    overhang = metrics.get("overhang") or {}
+    support_g = estimate["support_g"]
+    if support_g >= 0.2:
+        tips.append(
+            f"Supports are estimated at {support_g:.1f} g: try another orientation, chamfers/teardrops, or splitting the part before enabling supports."
+        )
+    current_over = overhang.get("area_mm2", 0.0)
+    current_fit = metrics.get("fits_bed_current")
+    if current_over > 5:
+        for cand in metrics.get("orientation_candidates", []):
+            if cand.get("fits_bed") and cand.get("overhang_area_mm2", current_over) < current_over * 0.5:
+                e = cand["euler_xyz_deg"]
+                saved_support_g = max(0.0, support_g - 0.0)
+                tips.append(
+                    f"Orientation candidate (rotation xyz {e}°) cuts overhang area from {current_over:.0f} to {cand['overhang_area_mm2']:.0f} mm² and could save up to ~{saved_support_g:.1f} g of support plus print time."
+                )
+                break
+    prefs = preset.get("material_preferences") or []
+    perims = estimate["settings_used"]["perimeters"]
+    if brief.get("efficiency_priority") in {"material", "time"} and perims > preset.get("min_perimeters", 2):
+        tips.append(
+            f"Walls use {perims} perimeters (minimum for this use case is {preset.get('min_perimeters')}); reducing to the minimum would save material but reduce durability."
+        )
+    # Never suggest lowering infill below the use-case floor: infill_pct in the
+    # preset is already the strength floor; only higher values could be reduced.
+    if brief.get("material") and prefs and brief["material"] not in prefs:
+        tips.append(
+            f"Material {brief['material']} is not the preferred choice for {brief.get('use_case')}; switching to {prefs[0]} fits the use case better."
+        )
+    if not tips:
+        tips.append("No obvious material savings: geometry and supports are already near the use-case minimums.")
+    return tips
+
+
+def evaluate(
+    brief: dict[str, Any],
+    metrics: dict[str, Any],
+    config: dict[str, Any] | None = None,
+    lint_result: dict[str, Any] | None = None,
+    slice_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Evaluate facts against the brief. Returns report dict (without file metadata)."""
+    config = config or {}
+    if slice_result is not None and slice_result.get("available") is False:
+        slice_result = None
+    preset = use_case_info(brief["use_case"])
+    material_key, auto_material = _effective_material(brief, preset)
+    try:
+        material_key = normalize_material(material_key) or "pla"
+    except Exception:
+        material_key = "pla" if not material_info(material_key) else material_key
+    if auto_material:
+        material_key = (preset.get("material_preferences") or ["pla"])[0]
+    material = material_info(material_key) or materials()["pla"]
+    calibration = _merge_calibration(
+        (config.get("calibration") if isinstance(config.get("calibration"), dict) else {}),
+        brief.get("calibration_overrides") or {},
+    )
+
+    findings: list[dict[str, Any]] = []
+    safety_gate = bool(preset.get("safety_gate"))
+    safety_cat = brief.get("safety_category", "none")
+    coupon_recommended = False
+
+    # 1. Material / environment / safety
+    if auto_material:
+        _finding(
+            findings,
+            fid="MAT-000",
+            severity="info",
+            category="material",
+            message=f"No material specified; recommended {material['name']} ({material_key}) for {brief['use_case']}.",
+            fix="Set brief.material once you know which filament you will load.",
+        )
+    prefs = preset.get("material_preferences") or []
+    if prefs and material_key not in prefs:
+        _finding(
+            findings,
+            fid="MAT-001",
+            severity="warning",
+            category="material",
+            message=f"{material['name']} is not preferred for '{brief['use_case']}' (preferred: {', '.join(materials().get(p, {}).get('name', p) for p in prefs)}).",
+            fix=f"Use {prefs[0]} or justify keeping {material_key}.",
+        )
+    env = brief.get("environment", "indoor")
+    if env == "outdoor" or preset.get("requires_uv_resistance"):
+        if material.get("uv_resistance") in {"low", "low_medium"}:
+            _finding(
+                findings,
+                fid="MAT-002",
+                severity="error",
+                category="material",
+                message=f"{material['name']} has {material.get('uv_resistance')} UV resistance and is a poor fit for sustained outdoor use.",
+                fix="Choose ASA (best UV/heat), or PETG for milder outdoor use; avoid PLA in sun/heat.",
+            )
+    service_t: float | None = None
+    assumed_service = False
+    if brief.get("max_service_temp_c"):
+        service_t = float(brief["max_service_temp_c"])
+    elif env in {"hot", "dishwasher"}:
+        service_t = 65.0
+        assumed_service = True
+    if service_t is not None:
+        hd = float(material.get("heat_deflection_c", 55))
+        source = "assumed minimum service temperature" if assumed_service else "service temperature"
+        note = " (hot/dishwasher environment; set max_service_temp_c for a precise check)" if assumed_service else ""
+        if service_t > hd:
+            _finding(
+                findings,
+                fid="MAT-003",
+                severity="error",
+                category="material",
+                message=f"{source.capitalize()} {service_t:g} °C exceeds {material['name']} typical heat deflection (~{hd:g} °C).{note}",
+                fix="Choose a higher-temperature material (e.g. ASA/ABS for ~85-100 °C, PA/PC above that) and verify with the datasheet.",
+            )
+        elif service_t > hd - 10:
+            _finding(
+                findings,
+                fid="MAT-004",
+                severity="warning",
+                category="material",
+                message=f"{source.capitalize()} {service_t:g} °C is close to {material['name']} heat deflection (~{hd:g} °C); little safety margin.{note}",
+                fix="Add a hotter-material option or test at temperature.",
+            )
+            coupon_recommended = True
+    if env == "wet" and material_key == "pla":
+        _finding(
+            findings,
+            fid="MAT-006",
+            severity="warning",
+            category="material",
+            message="PLA is a weaker choice for prolonged wet/marine use (moisture uptake, gradual degradation).",
+            fix="Prefer PETG, ASA or PA for wet environments; seal/coat if keeping PLA.",
+        )
+    if env == "chemical" and material_key in {"pla", "abs"}:
+        _finding(
+            findings,
+            fid="MAT-007",
+            severity="warning",
+            category="material",
+            message=f"{material['name']} has limited chemical resistance; solvent/chemical exposure can craze or dissolve it.",
+            fix="Verify the chemical compatibility chart for the specific agent; PETG/PA/PC are often better but depend on the chemical.",
+        )
+    if preset.get("impact_tolerance") == "high" and material.get("impact") == "low":
+        _finding(
+            findings,
+            fid="MAT-005",
+            severity="warning",
+            category="material",
+            message=f"{material['name']} is brittle for a rough/high-impact use case.",
+            fix="Prefer PETG or ASA class material; if keeping PLA, thicken walls and add generous fillets.",
+        )
+    if brief.get("load") in {"static", "dynamic", "impact"}:
+        if brief.get("load_direction") == "z":
+            _finding(
+                findings,
+                fid="LOAD-001",
+                severity="warning",
+                category="strength",
+                message="Load is declared along Z (across layer lines), the weakest direction for FDM parts.",
+                fix="Reorient the part so tensile/impact loads run in the XY plane, or add ribs/material along the load path. Physical load test required.",
+            )
+            coupon_recommended = True
+        elif brief.get("load_direction") == "unknown":
+            _finding(
+                findings,
+                fid="LOAD-002",
+                severity="info",
+                category="strength",
+                message="Load declared but load direction is unknown; orientation could not be checked against layer lines.",
+                fix="Declare load_direction (xy or z); prefer xy. Physical load test required for structural parts.",
+            )
+            coupon_recommended = True
+    if safety_gate or safety_cat != "none":
+        cats = [safety_cat] if safety_cat != "none" else []
+        if preset.get("safety_gate"):
+            cats.append("food" if brief["use_case"] == "food-contact" else "child" if brief["use_case"] == "child-toy" else "safety-critical")
+        for cat in dict.fromkeys(cats):
+            _finding(
+                findings,
+                fid="SAFE-001",
+                severity="gate",
+                category="safety",
+                message=SAFETY_TEXT.get(cat, SAFETY_TEXT["safety-critical"]),
+                fix="Do not treat this report as certification. Get appropriate certification/testing or choose a different process.",
+            )
+        safety_gate = True
+
+    # 2. Mesh / geometry blockers
+    if (
+        not metrics.get("watertight")
+        or not metrics.get("winding_consistent")
+        or metrics.get("is_volume") is False
+    ):
+        _finding(
+            findings,
+            fid="MESH-001",
+            severity="error",
+            category="mesh",
+            message=(
+                "Mesh is not a clean closed solid "
+                f"(watertight={metrics.get('watertight')}, winding_consistent={metrics.get('winding_consistent')}, "
+                f"is_volume={metrics.get('is_volume')})."
+            ),
+            fix="Repair the mesh or fix the CAD source so it is watertight with consistent outward normals.",
+        )
+    if not metrics.get("units_plausible"):
+        _finding(
+            findings,
+            fid="MESH-002",
+            severity="warning",
+            category="mesh",
+            message=f"Implausible size {metrics.get('extents_mm')} mm; STL has no units (exported in inches/cm/m?).",
+            fix="Scale to millimetres in CAD or slicer and re-export.",
+        )
+    if not metrics.get("fits_bed_current"):
+        if metrics.get("fits_bed_if_xy_swapped"):
+            _finding(
+                findings,
+                fid="BED-001",
+                severity="warning",
+                category="bed",
+                message=f"Part {metrics.get('extents_mm')} does not fit the {metrics.get('bed_mm')} bed in current XY, but fits rotated 90° around Z.",
+                fix="Rotate the part 90° about Z before slicing.",
+            )
+        else:
+            _finding(
+                findings,
+                fid="BED-002",
+                severity="error",
+                category="bed",
+                message=f"Part {metrics.get('extents_mm')} exceeds the {metrics.get('bed_mm')} build volume.",
+                fix="Scale, split the part along a hidden plane, or use a larger printer.",
+            )
+    if not metrics.get("seated_at_z0"):
+        _finding(
+            findings,
+            fid="BED-003",
+            severity="warning",
+            category="bed",
+            message=f"Part is not seated at Z=0 (z_min={metrics.get('z_min_mm')} mm).",
+            fix="Translate the part so its lowest point sits on Z=0 in print orientation.",
+        )
+    if metrics.get("floating_components", 0) > 0:
+        _finding(
+            findings,
+            fid="MESH-003",
+            severity="error",
+            category="mesh",
+            message=f"{metrics.get('floating_components')} body/component(s) do not touch the build plate (floating islands).",
+            fix="Connect or support floating parts, or reorient; if print-in-place, every body still needs a path to the bed.",
+        )
+    declared_bodies = brief.get("bodies")
+    if declared_bodies is None and metrics.get("body_count", 1) > 1:
+        _finding(
+            findings,
+            fid="MESH-004",
+            severity="warning",
+            category="mesh",
+            message=f"File contains {metrics.get('body_count')} separate bodies; one part was assumed.",
+            fix="Set brief.bodies if this is intentional (e.g. print-in-place) and confirm gaps/clearances.",
+        )
+    elif declared_bodies is not None and metrics.get("body_count") != declared_bodies:
+        _finding(
+            findings,
+            fid="MESH-005",
+            severity="error",
+            category="mesh",
+            message=f"Brief declares {declared_bodies} bod(y/ies) but the mesh has {metrics.get('body_count')}.",
+            fix="Fix the geometry or the brief; fused or extra bodies change the print.",
+        )
+    if metrics.get("bed_contact_area_mm2", 0) <= 0:
+        _finding(
+            findings,
+            fid="BED-004",
+            severity="error",
+            category="bed",
+            message="No face is in contact with the build plate.",
+            fix="Orient a flat face onto the bed (Z=0) or add a base/raft-friendly surface.",
+        )
+    elif metrics.get("bed_contact_area_mm2", 0) < 20:
+        _finding(
+            findings,
+            fid="BED-005",
+            severity="warning",
+            category="bed",
+            message=f"Very small bed contact area ({metrics.get('bed_contact_area_mm2')} mm²); risk of detachment/warping.",
+            fix="Add a brim or a wider base, or choose an orientation with more contact.",
+        )
+
+    # 3. Supports / overhangs / bridges
+    overhang = metrics.get("overhang") or {}
+    overhang_area = float(overhang.get("area_mm2") or 0.0)
+    supports_allowed = bool(brief.get("supports_allowed"))
+    orient_advice = None
+    for cand in metrics.get("orientation_candidates", []):
+        if cand.get("fits_bed") and cand.get("overhang_area_mm2", overhang_area) < overhang_area * 0.5:
+            orient_advice = cand
+            break
+    if overhang_area > 1.0:
+        est_support_g = estimate_material(
+            metrics,
+            material_key,
+            nozzle_mm=float(brief.get("nozzle_mm", 0.4)),
+            perimeters=1,
+            infill_pct=0.0,
+        )["support_g"]
+        o_fix = "Reorient the part so overhangs stay <= the limit, or replace overhangs with chamfers/teardrops."
+        if orient_advice:
+            o_fix += f" Candidate orientation: rotate xyz {orient_advice['euler_xyz_deg']}° (overhang {orient_advice['overhang_area_mm2']:.0f} mm²)."
+        if supports_allowed:
+            _finding(
+                findings,
+                fid="SUP-001",
+                severity="warning",
+                category="supports",
+                message=f"Supports needed: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°); est. support material ~{est_support_g:.1f} g. Supports are allowed by the brief.",
+                fix=o_fix,
+                location=overhang.get("spots", [])[:3],
+            )
+        else:
+            _finding(
+                findings,
+                fid="SUP-002",
+                severity="error",
+                category="supports",
+                message=f"Supports required: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°), but supports are not allowed by the brief (use-case policy: {preset.get('supports_policy')}).",
+                fix=o_fix + " Or confirm supports by setting brief.supports_allowed=true (material/time cost will be counted).",
+                location=overhang.get("spots", [])[:3],
+            )
+    bridges = overhang.get("bridges") or []
+    if bridges:
+        max_bridge = float(overhang.get("max_bridge_mm") or DEFAULT_MAX_BRIDGE_MM)
+        for br in bridges:
+            span = float(br.get("span_mm") or 0.0)
+            if span > max_bridge:
+                _finding(
+                    findings,
+                    fid="SUP-003",
+                    severity="warning",
+                    category="supports",
+                    message=f"Bridge span ~{span:g} mm ({br.get('area_mm2')} mm² at z={br.get('z_mm')} mm) exceeds the {max_bridge:g} mm unsupported guideline; long bridges sag.",
+                    fix="Shorten the bridge, add a mid-support, or allow supports.",
+                    location=[{"x": br.get("x"), "y": br.get("y"), "z": br.get("z_mm")}],
+                )
+                coupon_recommended = True
+    elif float(overhang.get("bridge_area_mm2") or 0.0) > 25.0:
+        _finding(
+            findings,
+            fid="SUP-003",
+            severity="warning",
+            category="supports",
+            message=f"Large horizontal bridge/ceiling area ({overhang.get('bridge_area_mm2')} mm²); long bridges sag without support.",
+            fix="Keep unsupported bridges short, add a mid-support feature, or allow supports.",
+        )
+        coupon_recommended = True
+
+    # 4. Thin walls
+    thin = metrics.get("thin_walls") or {}
+    min_mm = thin.get("min_mm")
+    floor = max(float(preset.get("min_wall_mm", 1.2)), float(brief.get("nozzle_mm", 0.4)))
+    printable_min = float(brief.get("nozzle_mm", 0.4))
+    if str(thin.get("method") or "").endswith("failed"):
+        _finding(
+            findings,
+            fid="WALL-003",
+            severity="warning",
+            category="walls",
+            message="Thin-wall measurement could not run; wall thickness is unverified.",
+            fix="Check wall thickness in CAD (>= use-case floor) or inspect the slice; do not treat this as a pass.",
+        )
+        coupon_recommended = True
+    if isinstance(min_mm, (int, float)):
+        frac = max(
+            float(thin.get("thin_fraction") or 0.0),
+            float(thin.get("thin_area_fraction") or 0.0),
+        )
+        if min_mm < printable_min and frac > 0.01:
+            _finding(
+                findings,
+                fid="WALL-001",
+                severity="error",
+                category="walls",
+                message=f"Walls thinner than one nozzle line: min {min_mm} mm vs nozzle {printable_min:g} mm ({frac * 100:.1f}% of sampled wall area/samples).",
+                fix=f"Thicken thin regions to at least {floor:g} mm (use-case floor for {brief['use_case']}); see spots.",
+                location=thin.get("spots", [])[:5],
+            )
+        elif min_mm < floor:
+            sev = "error" if frac > 0.02 else "warning"
+            _finding(
+                findings,
+                fid="WALL-002",
+                severity=sev,
+                category="walls",
+                message=f"Thin walls below the {brief['use_case']} floor of {floor:g} mm: min {min_mm} mm, p5 {thin.get('p5_mm')} mm ({frac * 100:.1f}% of sampled wall area/samples).",
+                fix=f"Thicken to >= {floor:g} mm / {preset.get('recommended_perimeters')} perimeters; see spots.",
+                location=thin.get("spots", [])[:5],
+            )
+        if frac <= 0.02 and min_mm < floor * 1.1:
+            coupon_recommended = True
+
+    # 5. Fits
+    if _fit_findings(brief, calibration, findings):
+        coupon_recommended = True
+
+    # 6. printlint cross-check
+    printlint_summary = None
+    if lint_result is not None:
+        if lint_result.get("available") is False:
+            printlint_summary = {"available": False, "error": lint_result.get("error")}
+        elif lint_result.get("error"):
+            printlint_summary = {
+                "available": True,
+                "error": lint_result.get("error"),
+                "passed": None,
+                "failed_count": 0,
+            }
+            _finding(
+                findings,
+                fid="LINT-ERR",
+                severity="warning",
+                category="printlint",
+                message=f"printlint cross-check failed: {lint_result.get('error')}",
+                fix="Re-run after repairing the local environment; missing cross-check evidence cannot be counted as a pass.",
+                source="printlint",
+            )
+        elif lint_result.get("available"):
+            printlint_summary = {
+                "available": True,
+                "passed": lint_result.get("passed"),
+                "score": lint_result.get("score"),
+                "printer_profile": lint_result.get("printer_profile"),
+                "material_profile": lint_result.get("material_profile"),
+                "material_note": lint_result.get("material_note"),
+                "failed_count": len(lint_result.get("failed_findings") or []),
+            }
+            strict_rules = {"P001", "P002", "P007", "M001"}
+            ids = {str(x.get("id", "")) for x in findings}
+            skip_rules = set()
+            if "MESH-001" in ids:
+                skip_rules.add("P001")
+            if "MESH-001" in ids or "BED-003" in ids:
+                skip_rules.add("P003")
+            if "BED-001" in ids or "BED-002" in ids:
+                skip_rules.add("P002")
+            if "MESH-004" in ids or "MESH-005" in ids or brief.get("bodies") == metrics.get("body_count"):
+                skip_rules.add("P004")
+            if "MESH-003" in ids:
+                skip_rules.add("P007")
+            if any(x in ids for x in ("SUP-001", "SUP-002")) or (
+                calibration.get("max_overhang_deg") is not None
+            ):
+                skip_rules.add("P005")
+            if "WALL-001" in ids or "WALL-002" in ids:
+                skip_rules.add("P006")
+            for f in lint_result.get("failed_findings") or []:
+                rule = str(f.get("rule") or "")
+                if rule in skip_rules:
+                    continue
+                sev = "error" if (f.get("severity") == "error" and rule in strict_rules) else "warning"
+                _finding(
+                    findings,
+                    fid=f"LINT-{rule}",
+                    severity=sev,
+                    category="printlint",
+                    message=f"printlint {rule}: {f.get('message')}",
+                    fix=f.get("fix"),
+                    location=f.get("location"),
+                    source="printlint",
+                )
+
+    # 7. Material settings + estimate
+    perimeters = int(preset.get("recommended_perimeters", preset.get("min_perimeters", 2)))
+    if brief.get("efficiency_priority") in {"material", "time"}:
+        perimeters = int(preset.get("min_perimeters", perimeters))
+    perimeters = max(perimeters, int(preset.get("min_perimeters", 1)))
+    infill_pct = float(preset.get("infill_pct", 15))
+    nozzle = float(brief.get("nozzle_mm", 0.4))
+    quantity = int(brief.get("quantity", 1))
+    coupon_requested = bool(brief.get("coupon_requested"))
+
+    coupon_g = 0.0
+    coupon_time_min = 0.0
+    coupon_source: str | None = None
+    coupon_est: dict[str, Any] | None = None
+    if coupon_requested:
+        if slice_result is not None and slice_result.get("coupon_total_g") is not None:
+            coupon_g = float(slice_result["coupon_total_g"])
+            coupon_time_min = float(slice_result.get("coupon_time_min") or 0.0)
+            coupon_source = "sliced"
+        else:
+            from .coupon import estimate_coupon_material
+
+            coupon_est = estimate_coupon_material(
+                material_key, nozzle_mm=nozzle, perimeters=perimeters, infill_pct=infill_pct
+            )
+            coupon_g = float(coupon_est["total_g"])
+            coupon_time_min = float(coupon_est["time_min"])
+            coupon_source = "heuristic"
+
+    estimate = estimate_material(
+        metrics,
+        material_key,
+        nozzle_mm=nozzle,
+        perimeters=perimeters,
+        infill_pct=infill_pct,
+        quantity=quantity,
+        coupon_requested=coupon_requested,
+        coupon_g=coupon_g,
+        coupon_time_min=coupon_time_min,
+    )
+    price_per_g = brief.get("material_cost_per_g")
+    if price_per_g is None:
+        cfg_defaults = config.get("defaults") if isinstance(config.get("defaults"), dict) else {}
+        try:
+            price_per_g = float(cfg_defaults["price_per_g"]) if cfg_defaults.get("price_per_g") is not None else None
+        except (TypeError, ValueError):
+            price_per_g = None
+    material_report: dict[str, Any] = {
+        "material": material_key,
+        "material_name": material.get("name"),
+        "estimated": estimate,
+        "coupon": (
+            {"requested": True, "source": coupon_source, "grams": round(coupon_g, 2), "time_min": round(coupon_time_min, 1)}
+            if coupon_requested
+            else {"requested": False}
+        ),
+        "savings_tips": _savings_tips(metrics, preset, brief, estimate),
+        "budget": {
+            "max_material_g": brief.get("max_material_g"),
+            "max_time_min": brief.get("max_time_min"),
+            "max_cost": brief.get("max_cost"),
+            "material_cost_per_g": price_per_g,
+        },
+    }
+    if coupon_est is not None:
+        material_report["coupon"]["heuristic"] = coupon_est
+
+    measured_g: float | None = None
+    measured_time: float | None = None
+    job_material_g: float | None = None
+    job_time_min: float | None = None
+    slice_summary = None
+    slice_failed = False
+    slice_warnings: list[str] = []
+    if slice_result is not None:
+        slice_failed = bool(slice_result.get("failed"))
+        slice_warnings = list(slice_result.get("warnings") or [])
+        measured_g = slice_result.get("total_g")
+        measured_time = slice_result.get("time_min")
+        if not slice_failed:
+            if measured_g is not None:
+                job_material_g = round(float(measured_g) * quantity + (coupon_g if coupon_requested else 0.0), 2)
+            if measured_time is not None:
+                job_time_min = round(float(measured_time) * quantity + (coupon_time_min if coupon_requested else 0.0), 2)
+        slice_summary = {
+            "backend": slice_result.get("backend"),
+            "failed": slice_failed,
+            "error": slice_result.get("error"),
+            "warnings": slice_warnings,
+            "total_g": measured_g,
+            "time_min": measured_time,
+            "per_copy_g": measured_g,
+            "per_copy_time_min": measured_time,
+            "job_total_g": job_material_g,
+            "job_time_min": job_time_min,
+            "quantity": quantity,
+            "coupon_g": round(coupon_g, 2) if coupon_requested else 0.0,
+            "coupon_time_min": round(coupon_time_min, 2) if coupon_requested else 0.0,
+            "artifact_3mf": slice_result.get("artifact_3mf"),
+            "artifact_gcode": slice_result.get("artifact_gcode"),
+            "supports_enabled": slice_result.get("supports_enabled"),
+            "bed_type": slice_result.get("bed_type"),
+            "profiles_used": slice_result.get("profiles_used"),
+            "settings": slice_result.get("settings"),
+            "effective_settings": slice_result.get("effective_settings"),
+            "requested_settings": slice_result.get("requested_settings"),
+        }
+        material_report["sliced"] = {
+            "total_g": measured_g,
+            "per_copy_g": measured_g,
+            "job_total_g": job_material_g,
+            "time_min": measured_time,
+            "per_copy_time_min": measured_time,
+            "job_time_min": job_time_min,
+            "quantity": quantity,
+            "coupon_g": round(coupon_g, 2) if coupon_requested else 0.0,
+            "supports_enabled": slice_result.get("supports_enabled"),
+            "scope_note": "total_g/time_min are per one copy from the slicer; job_total_g/job_time_min = per-copy × quantity + coupon.",
+        }
+        if slice_failed:
+            _finding(
+                findings,
+                fid="SLICE-001",
+                severity="error",
+                category="slice",
+                message=f"Slicing failed: {slice_result.get('error') or 'slicer returned an error'}",
+                fix="Check the slicer preset, model validity and slicer log; fix and re-slice.",
+            )
+        else:
+            if slice_warnings:
+                _finding(
+                    findings,
+                    fid="SLICE-002",
+                    severity="warning",
+                    category="slice",
+                    message="Slicer reported warnings: " + "; ".join(slice_warnings[:4]),
+                    fix="Inspect the sliced preview/G-code and resolve warnings before printing.",
+                )
+            missing = []
+            if measured_g is None:
+                missing.append("material weight")
+            if measured_time is None:
+                missing.append("print time")
+            if missing:
+                _finding(
+                    findings,
+                    fid="SLICE-003",
+                    severity="warning",
+                    category="slice",
+                    message="Slicer did not report " + " or ".join(missing) + "; budget checks cannot rely on the slice.",
+                    fix="Check the G-code header/config block or use a slicer that reports totals; remain at CAUTION until verified.",
+                )
+
+    # 8. Budget checks against whole-job sliced totals (if sliced) else heuristic
+    budget_basis_sliced = slice_result is not None and not slice_failed
+    if brief.get("max_material_g"):
+        limit = float(brief["max_material_g"])
+        if budget_basis_sliced:
+            if job_material_g is None:
+                _finding(
+                    findings,
+                    fid="BUD-001",
+                    severity="warning",
+                    category="material",
+                    message=f"Material budget of {limit:g} g could not be verified: the slicer did not report grams.",
+                    fix="Check slice output; do not treat an unmeasured budget as passed.",
+                )
+            elif job_material_g > limit:
+                _finding(
+                    findings,
+                    fid="BUD-001",
+                    severity="error",
+                    category="material",
+                    message=(
+                        f"Material budget exceeded (sliced job total): {job_material_g:.1f} g > {limit:g} g "
+                        f"({quantity}× {measured_g} g + {coupon_g:.1f} g coupon)."
+                    ),
+                    fix="Apply savings tips: reduce supports/orientation, use use-case minimum walls, hollow/split the part, or raise the budget after confirming the trade-off.",
+                )
+        else:
+            value = estimate["total_g"]
+            if value > limit:
+                _finding(
+                    findings,
+                    fid="BUD-001",
+                    severity="warning",
+                    category="material",
+                    message=f"Material budget exceeded (heuristic estimate): {value:.1f} g > {limit:g} g.",
+                    fix="Slice to confirm; apply savings tips without going below use-case floors, or raise the budget after confirming the trade-off.",
+                )
+    if brief.get("max_time_min"):
+        limit_t = float(brief["max_time_min"])
+        if budget_basis_sliced:
+            if job_time_min is None:
+                _finding(
+                    findings,
+                    fid="BUD-002",
+                    severity="warning",
+                    category="material",
+                    message=f"Time budget of {limit_t:g} min could not be verified: the slicer did not report a print time.",
+                    fix="Check the G-code header; do not treat an unmeasured budget as passed.",
+                )
+            elif job_time_min > limit_t:
+                _finding(
+                    findings,
+                    fid="BUD-002",
+                    severity="error",
+                    category="material",
+                    message=(
+                        f"Time budget exceeded (sliced job total): {job_time_min:.1f} min > {limit_t:g} min "
+                        f"({quantity}× {measured_time} min + {coupon_time_min:.1f} min coupon)."
+                    ),
+                    fix="Reduce supports, wall count or infill where the use case permits, or split the print.",
+                )
+        else:
+            value_t = estimate["time_min"]
+            if value_t and value_t > limit_t:
+                _finding(
+                    findings,
+                    fid="BUD-002",
+                    severity="warning",
+                    category="material",
+                    message=f"Time budget exceeded (heuristic estimate): {value_t:.1f} min > {limit_t:g} min.",
+                    fix="Slice to confirm; reduce supports/walls where the use case permits.",
+                )
+    if brief.get("max_cost"):
+        limit_c = float(brief["max_cost"])
+        if price_per_g is None:
+            _finding(
+                findings,
+                fid="BUD-003",
+                severity="warning",
+                category="material",
+                message="Cost budget could not be verified: no filament price per gram is configured.",
+                fix="Set brief.material_cost_per_g or config defaults.price_per_g, then re-verify; do not treat an unmeasured budget as passed.",
+            )
+        else:
+            if budget_basis_sliced:
+                grams_for_cost = job_material_g
+                cost_sev = "error"
+            else:
+                grams_for_cost = estimate["total_g"]
+                cost_sev = "warning"
+            if grams_for_cost is None:
+                _finding(
+                    findings,
+                    fid="BUD-004",
+                    severity="warning",
+                    category="material",
+                    message=f"Cost budget of {limit_c:g} could not be verified: material weight is unknown.",
+                    fix="Re-slice or check G-code totals.",
+                )
+            else:
+                cost = round(float(grams_for_cost) * float(price_per_g), 2)
+                material_report["budget"]["estimated_cost"] = cost
+                if cost > limit_c:
+                    _finding(
+                        findings,
+                        fid="BUD-004",
+                        severity=cost_sev,
+                        category="material",
+                        message=f"Cost budget exceeded: {cost:.2f} > {limit_c:g} ({grams_for_cost:.1f} g × {float(price_per_g):g}/g).",
+                        fix="Reduce material/supports or raise the cost budget after confirming the trade-off.",
+                    )
+
+    # 9. Verdict
+    has_error = any(f["severity"] == "error" for f in findings)
+    has_warning = any(f["severity"] == "warning" for f in findings)
+    if has_error:
+        verdict = TIER_FAIL
+    elif slice_result is not None and not slice_failed:
+        verdict = TIER_CAUTION if (has_warning or safety_gate or slice_warnings) else TIER_READY
+    elif safety_gate:
+        verdict = TIER_CAUTION
+    elif has_warning:
+        verdict = TIER_CAUTION
+    else:
+        verdict = TIER_PASS
+
+    if safety_gate and verdict == TIER_READY:
+        verdict = TIER_CAUTION
+
+    # Coupon recommendation heuristics
+    coupon_reasons: list[str] = []
+    if coupon_recommended:
+        coupon_reasons.append("Fit, strength, heat or thin-wall uncertainty detected; a small test coupon is cheaper than a failed full print.")
+    if not calibration.get("clearance_mm") and brief.get("use_case") in {"dirty-workshop", "mechanical-load", "food-contact", "child-toy"}:
+        coupon_reasons.append("No calibrated fits recorded for this printer/material.")
+    if brief.get("use_case") in {"dirty-workshop", "mechanical-load"} and not slice_result and not calibration.get("measurements"):
+        coupon_reasons.append("No physical calibration or slice measurements exist for this material/use case yet.")
+    if brief.get("clearances") and not calibration.get("clearance_mm"):
+        coupon_reasons.append("Clearances are declared but printer calibration is unknown.")
+    if not coupon_reasons and slice_result is None:
+        coupon_reasons.append("Not required, but a slice (or small coupon) is the only way to raise confidence from static PASS to READY.")
+
+    return {
+        "verdict": verdict,
+        "safety_gate": safety_gate,
+        "material": material_key,
+        "material_auto_selected": auto_material,
+        "material_report": material_report,
+        "slice": slice_summary,
+        "lint": printlint_summary,
+        "calibration": {
+            "clearance_mm": calibration.get("clearance_mm") or {},
+            "max_overhang_deg": calibration.get("max_overhang_deg"),
+            "flow_multiplier": calibration.get("flow_multiplier"),
+            "shrinkage_pct": calibration.get("shrinkage_pct"),
+            "note": "clearance/overhang/flow calibrations affect checks and slicing; shrinkage_pct is recorded for reference and is not auto-applied.",
+        },
+        "findings": findings,
+        "counts": {
+            "errors": sum(1 for f in findings if f["severity"] == "error"),
+            "warnings": sum(1 for f in findings if f["severity"] == "warning"),
+            "info": sum(1 for f in findings if f["severity"] == "info"),
+            "gates": sum(1 for f in findings if f["severity"] == "gate"),
+        },
+        "coupon": {
+            "recommended": bool(coupon_reasons),
+            "reasons": coupon_reasons,
+        },
+    }
