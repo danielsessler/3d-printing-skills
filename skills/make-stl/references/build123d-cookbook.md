@@ -91,16 +91,17 @@ if __name__ == "__main__":
         base, out,
         shape="organic",          # organic | hexagon | circle | square (from brief.cutout_shape)
         symmetry="auto",          # mirror pattern across symmetric centre axes when possible
-        target_reduction=0.20,    # lower (~0.20) for sturdy use cases; cap via max_reduction=0.30
-        max_reduction=0.30,
-        strut_mm=2.8,
+        style="auto",             # cells <=35% target; skeleton >35% (organic rib network)
+        target_reduction=0.20,    # cells: ~0.20; skeleton for large reductions: ~0.50
+        max_reduction=0.30,      # cells: 0.30; skeleton: 0.65 (up to 0.75 with consent)
+        strut_mm=2.8,             # skeleton: >=2.8 mm; keep sturdy
         margin_mm=3.0,
-        cell_mm=12.0,
+        cell_mm=12.0,             # skeleton default 16 mm
     )
     print(info["removed_fraction"], info["cutouts_applied"], info["symmetry_axes"])
 ```
 
-Or from the shell: `<venv>/bin/3dps lighten base.stl -o light.stl --brief brief.json --shape organic --symmetry auto` (use-case-derived sturdy defaults when `--brief` is passed). Verify **both** `base.stl` and `part.stl`; keep the lightened version only if material/time improves without lowering the verdict. The helper cuts only watertight solids, preserves a solid border/struts, refuses to overwrite the input and keeps Z cut-outs support-free by default. It does not understand semantic keep-outs (fits, bosses, threads) — inspect and reduce cut-outs where needed.
+Or from the shell: `<venv>/bin/3dps lighten base.stl -o light.stl --brief brief.json --shape organic --symmetry auto` (use-case-derived sturdy defaults when `--brief` is passed). For a much lighter, topology-like organic rib network, add `--style skeleton --target-reduction 0.50 --cell-mm 16` (heuristic only — not FEA topology optimization; verify baseline + lightened and load-test structural parts). Verify **both** `base.stl` and `part.stl`; keep the lightened version only if material/time improves without lowering the verdict. The helper cuts only watertight solids, preserves a solid border/struts, refuses to overwrite the input and keeps Z cut-outs support-free by default. It does not understand semantic keep-outs (fits, bosses, threads) — inspect and reduce cut-outs where needed.
 
 
 ## Common patterns

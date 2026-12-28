@@ -384,6 +384,12 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
     max_red = args.max_reduction
     strut = args.strut_mm
     margin = args.margin_mm
+    cell = args.cell_mm
+    style_arg = args.style
+    explicit_target = target is not None
+    skeleton_mode = style_arg == "skeleton" or (
+        style_arg == "auto" and explicit_target and float(target) > 0.35
+    )
     if brief is not None:
         preset = use_case_info(brief["use_case"])
         min_wall = float(preset.get("min_wall_mm", 1.2))
@@ -394,8 +400,27 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
             "child-toy",
             "food-contact",
         }
-        default_target = 0.20 if sturdy else 0.25
-        default_max = 0.30 if sturdy else 0.35
+    else:
+        min_wall = 1.2
+        sturdy = True
+    if skeleton_mode:
+        # Topology-like organic rib network for large reductions: bigger cells,
+        # thicker struts/border and a higher cap, still biased to stability.
+        default_target = 0.50
+        default_max = 0.65
+        if target is None:
+            target = default_target
+        if max_red is None:
+            max_red = min(0.75, max(default_max, float(target) + 0.10))
+        if strut is None:
+            strut = max(2.8, min_wall * 1.75)
+        if margin is None:
+            margin = max(3.0, min_wall * 1.9)
+        if cell is None:
+            cell = 16.0
+    else:
+        default_target = 0.20 if (brief is not None and sturdy) else 0.25
+        default_max = 0.30 if (brief is not None and sturdy) else 0.35
         if target is None:
             target = default_target
         if max_red is None:
@@ -404,15 +429,8 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
             strut = max(2.4, min_wall * 1.5)
         if margin is None:
             margin = max(2.5, min_wall * 2.0)
-    else:
-        if target is None:
-            target = 0.25
-        if max_red is None:
-            max_red = 0.35
-        if strut is None:
-            strut = 2.4
-        if margin is None:
-            margin = 3.0
+        if cell is None:
+            cell = 12.0
     info = voronoi_lighten(
         args.input,
         args.out,
@@ -421,11 +439,12 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
         max_reduction=max_red,
         strut_mm=strut,
         margin_mm=margin,
-        cell_mm=args.cell_mm,
+        cell_mm=cell,
         seed=args.seed,
         min_cut_area_mm2=args.min_cut_area,
         symmetry=args.symmetry,
         shape=shape,
+        style=style_arg,
     )
     if brief is not None:
         info["brief_use_case"] = brief["use_case"]
@@ -443,7 +462,8 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
             f"{info['cutouts_applied']}/{info['cutouts_available']} cutouts, watertight={info['watertight']}"
         )
         print(
-            f"Settings: shape={info['cutout_shape']} axis={info['axis']} symmetry={info['symmetry_requested']} "
+            f"Settings: shape={info['cutout_shape']} style={info['style']} axis={info['axis']} "
+            f"symmetry={info['symmetry_requested']} "
             f"(detected axes={info['symmetry_detected_axes']}, used={info['symmetry_axes']}), "
             f"target={info['target_reduction']:.0%} max={info['max_reduction']:.0%}, "
             f"strut={info['strut_mm']} mm, margin={info['margin_mm']} mm, cell={info['cell_mm']} mm"
@@ -610,10 +630,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-reduction", type=float, default=None, help="Hard cap on volume reduction fraction (max 0.6)")
     p.add_argument("--strut-mm", type=float, default=None, help="Minimum strut width between holes (default >=2.4 mm)")
     p.add_argument("--margin-mm", type=float, default=None, help="Solid border kept around the footprint")
-    p.add_argument("--cell-mm", type=float, default=12.0, help="Approximate Voronoi cell size")
+    p.add_argument("--cell-mm", type=float, default=None, help="Approximate cell size (default 12 cells, 16 skeleton)")
     p.add_argument("--min-cut-area", type=float, default=8.0, help="Skip cut-outs smaller than this area (mm²)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--shape", choices=["organic", "hexagon", "circle", "square"], default=None, help="Cut-out shape (default: brief cutout_shape or organic/Voronoi)")
+    p.add_argument(
+        "--style",
+        choices=["auto", "cells", "skeleton"],
+        default="auto",
+        help="cells = isolated cut-outs; skeleton = organic rib network for large reductions (topology-like, heuristic); auto picks skeleton when target > 0.35",
+    )
     p.add_argument("--symmetry", choices=["auto", "xy", "x", "y", "none"], default="auto", help="Mirror pattern symmetry when the footprint allows")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_lighten)
