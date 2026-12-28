@@ -260,9 +260,10 @@ def _savings_tips(
             0,
             f"Material minimization requested (cut-out shape: {shape}): if bulky solid regions remain, add symmetrical "
             f"cut-outs with `3dps lighten <part.stl> -o <light.stl> --brief <brief.json> --shape {shape}` "
-            "(solid border and struts preserved; default removal target ~20–25% with a hard cap ~30–35%). Keep the "
-            "sturdier result unless the lightened part lowers material/time without lowering the verdict; re-verify "
-            "both baseline and lightened STL.",
+            "(solid border and struts preserved; default removal target ~20–25% with a hard cap ~30–35%). For a "
+            "much lighter, topology-like organic rib network (Inspir3D-style), use `--style skeleton` with a higher "
+            "target (~45–55%, cap ~60–65%) — heuristic only, not FEA optimisation. Keep the sturdier result unless the "
+            "lightened part lowers material/time without lowering the verdict; re-verify both baseline and lightened STL.",
         )
     if not tips:
         tips.append("No obvious material savings: geometry and supports are already near the use-case minimums.")

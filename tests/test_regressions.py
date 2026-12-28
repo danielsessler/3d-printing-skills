@@ -1085,3 +1085,65 @@ def test_lighten_axis_x_roundtrip(tmp_path):
     m = load_mesh(out)
     assert m.is_watertight
     assert m.extents[0] == pytest.approx(40, abs=0.2)
+
+
+def test_lighten_skeleton_style_organic_rib_network(tmp_path, capsys):
+    from threedps.lightweight import voronoi_lighten
+
+    base = _solid_block(tmp_path, name="block60.stl", size=(60, 60, 10))
+    out = tmp_path / "skeleton.stl"
+    info = voronoi_lighten(
+        base, out, shape="organic", style="auto", target_reduction=0.50, max_reduction=0.65,
+        strut_mm=2.8, margin_mm=3.0, cell_mm=16.0,
+    )
+    assert info["style"] == "skeleton"
+    assert info["style_requested"] == "auto"
+    assert info["watertight"] is True
+    assert info["cutouts_applied"] > 0
+    assert 0.30 < info["removed_fraction"] <= 0.65 + 1e-6
+    assert info["symmetry_axes"] == ["x", "y"]
+    assert any("topology" in w.lower() for w in info["warnings"])
+    cs = info["cutout_centroids"]
+    assert cs
+
+    def has(x, y):
+        return any(abs(c["u"] - x) <= 0.8 and abs(c["v"] - y) <= 0.8 for c in cs)
+
+    for c in cs:
+        assert has(60.0 - c["u"], c["v"])
+        assert has(c["u"], 60.0 - c["v"])
+    m = load_mesh(out)
+    assert m.is_watertight and m.is_volume
+
+    # skeleton style with target above the requested cap thickens struts or stays under cap
+    info2 = voronoi_lighten(
+        base, tmp_path / "skeleton_cap.stl", shape="organic", style="skeleton",
+        target_reduction=0.45, max_reduction=0.50, strut_mm=2.4, margin_mm=3.0, cell_mm=16.0,
+    )
+    assert info2["style"] == "skeleton"
+    assert info2["removed_fraction"] <= 0.50 + 1e-6
+    assert info2["strut_mm"] >= 2.4
+    assert info2["watertight"] is True
+
+
+def test_cli_lighten_skeleton_defaults(tmp_path, capsys):
+    base = _solid_block(tmp_path, name="block60.stl", size=(60, 60, 10))
+    out = tmp_path / "skel.stl"
+    rc = main(["lighten", str(base), "-o", str(out), "--target-reduction", "0.5", "--json"])
+    assert rc == 0, capsys.readouterr()
+    info = json.loads(capsys.readouterr().out)
+    assert info["style"] == "skeleton"
+    assert info["target_reduction"] == 0.5
+    assert info["max_reduction"] == 0.65
+    assert info["strut_mm"] >= 2.8
+    assert info["cell_mm"] == 16.0
+    assert info["watertight"] is True
+    assert info["removed_fraction"] > 0.2
+
+    # explicit cells style still works and keeps old caps
+    rc2 = main(["lighten", str(base), "-o", str(tmp_path / "cells.stl"), "--style", "cells", "--json"])
+    assert rc2 == 0
+    info2 = json.loads(capsys.readouterr().out)
+    assert info2["style"] == "cells"
+    assert info2["max_reduction"] == 0.35
+    assert info2["cell_mm"] == 12.0
