@@ -1,4 +1,4 @@
-"""Orchestration: load model -> measure -> cross-check -> optional slice -> evaluate -> reports."""
+"""Orchestration: load model -> measure -> cross-check -> optional slice -> evaluate -> report."""
 
 from __future__ import annotations
 
@@ -11,11 +11,15 @@ from typing import Any
 from . import __version__
 from .brief import apply_config_defaults, normalize_brief
 from .data import material_info, normalize_material_key, use_case_info
+from .hollow import suggest_hollow
 from .lint import run_printlint
 from .mesh import analyze_mesh, load_mesh
 from .preview import render_preview_svg
+from .report import REPORT_NAME, build_improvements, compare, load_previous, snapshot
 from .rules import evaluate
 from .slicers import slice_model
+from .split import suggest_split
+from .timeline import update_timeline
 
 
 def _resolve_context(brief: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
@@ -35,12 +39,13 @@ def verify_model(
     config: dict[str, Any] | None = None,
     *,
     out_dir: str | Path | None = None,
-    preview: bool = True,
+    preview: bool = False,
+    renders: bool = False,
     slice_enabled: bool = True,
     slicer_backend: str | None = None,
     timeout: int = 180,
 ) -> dict[str, Any]:
-    """Run the full verification pipeline and write JSON + Markdown (+ SVG) reports."""
+    """Run the full verification pipeline and write one report.json (+ optional pictures)."""
     from . import paths as pths
 
     config = config if config is not None else pths.load_config()
@@ -75,9 +80,12 @@ def verify_model(
         min_wall_mm=min_wall,
         bed_mm=bed,
     )
+    split = suggest_split(mesh, overhang_limit_deg=overhang_limit, bed_mm=metrics["bed_mm"])
+    split_pieces = split.pop("meshes") if split else None
+    metrics["split_suggestion"] = split
 
-    out = Path(out_dir) if out_dir else file_path.parent / f"{file_path.stem}.verify"
-    out.mkdir(parents=True, exist_ok=True)
+    out = pths.prepare_output_dir(Path(out_dir) if out_dir else pths.default_output_dir(file_path))
+    previous = load_previous(out, file_path)
 
     # All non-STL formats are sliced/linted from the exact normalized mm mesh we
     # measured (STEP conversion, 3MF unit scaling, OBJ seam merge, PLY support).
@@ -160,7 +168,7 @@ def verify_model(
             ):
                 from .coupon import generate_coupon
 
-                coupon_stl = generate_coupon(out / "coupon.stl")["file"]
+                coupon_stl = generate_coupon(out / "coupon.stl", legend=False)["file"]
                 coupon_res = slice_model(
                     coupon_stl,
                     out / "coupon",
@@ -210,6 +218,16 @@ def verify_model(
         slice_result=slice_result,
     )
 
+    estimated = evaluation["material_report"]["estimated"]
+    settings = estimated["settings_used"]
+    metrics["hollow_suggestion"] = suggest_hollow(
+        mesh,
+        wall_mm=max(settings["perimeters"] * settings["line_width_mm"], min_wall),
+        infill_pct=settings["infill_pct"],
+        density_g_cm3=estimated["density_g_cm3"],
+        part_g=estimated["part_g"],
+    )
+
     preview_path: Path | None = None
     if preview:
         markers = (metrics.get("overhang") or {}).get("spots", [])[:8] + (metrics.get("thin_walls") or {}).get("spots", [])[:8]
@@ -220,6 +238,8 @@ def verify_model(
             overhang_limit_deg=overhang_limit,
             markers=markers,
         )
+    elif previous is not None:
+        (out / "preview.svg").unlink(missing_ok=True)
 
     brief_for_report = {k: v for k, v in effective_brief.items() if not str(k).startswith("_")}
     report: dict[str, Any] = {
@@ -242,16 +262,44 @@ def verify_model(
         "counts": evaluation["counts"],
         "coupon": evaluation["coupon"],
         "preview": str(preview_path) if preview_path else None,
-        "reports": {},
+        "report_path": str(out / REPORT_NAME),
     }
     if slice_result is not None and slice_result.get("coupon_slice"):
         report["coupon"]["slice"] = slice_result["coupon_slice"]
 
-    from .report import render_markdown
+    mode = pths.improvement_mode(config) or "ask"
+    current = snapshot(report)
+    first = current
+    since_last = since_first = None
+    if previous is not None:
+        since_last = compare(previous["snapshot"], current)
+        first = previous.get("first_run") or previous["snapshot"]
+        if first["estimated_g"] is None:
+            # Start counting savings from the first version with a valid solid.
+            first = current
+        elif first["timestamp"] != previous["snapshot"]["timestamp"]:
+            since_first = compare(first, current)
+    report["improvement_mode"] = mode
+    report["improvements"] = build_improvements(report, mode)
+    report["changes"] = {"since_last": since_last, "since_first": since_first}
+    report["snapshot"] = current
+    report["first_run"] = first
 
-    json_path = out / "verify-report.json"
-    md_path = out / "verify-report.md"
-    report["reports"] = {"json": str(json_path), "markdown": str(md_path)}
-    json_path.write_text(json.dumps(report, indent=2) + "\n")
-    md_path.write_text(render_markdown(report))
+    report["renders"] = None
+    if renders:
+        try:
+            report["renders"] = update_timeline(
+                out,
+                mesh,
+                current,
+                name=str(effective_brief.get("name") or file_path.stem),
+                overhang_limit_deg=overhang_limit,
+                continues=previous is not None,
+                split_pieces=split_pieces,
+            )
+        except Exception as exc:
+            # Pictures are an aid; a drawing problem must not hide the verdict.
+            report["renders_error"] = str(exc)
+
+    (out / REPORT_NAME).write_text(json.dumps(report, indent=2) + "\n")
     return report

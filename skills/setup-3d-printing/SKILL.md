@@ -83,12 +83,25 @@ Optional explicit overrides if auto-selection is wrong: `--machine-preset`, `--p
 
 **PrusaSlicer note**: v1 needs explicit absolute, existing `.ini` paths via `--machine-preset`, `--process-preset`, `--filament-preset`; check with `3dps setup presets --backend prusaslicer`. The filament preset must match the brief material. Bambu Studio and OrcaSlicer auto-resolve JSON presets.
 
-### 4. Optional calibration
+### 4. Ask how improvements should be applied
+
+Always ask this, even when no slicer is installed: *"When a check finds something to improve, should I ask you which changes to make, or apply safe fixes automatically?"*
+
+- **ask** (recommended): the user picks from a list with expected savings.
+- **auto**: the agent applies safe geometry fixes itself and reports what it changed. It still asks about supports, material, fits, budgets, fewer walls, removing features, hollowing, splitting a part, and reorienting loaded parts.
+
+```bash
+<venv>/bin/3dps setup preferences --improvements <ask|auto>
+```
+
+Never choose for the user. Until they answer, `ask` applies. Re-run the command to change it.
+
+### 5. Optional calibration
 
 Recommend printing a coupon once for a new printer/material (especially fits, overhangs, bridging):
 
 ```bash
-<venv>/bin/3dps coupon --out ./coupon.stl
+<venv>/bin/3dps coupon   # writes ./3dps-output/coupon.stl (git-ignored)
 # after printing and measuring:
 <venv>/bin/3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "..." --material petg
 <venv>/bin/3dps calibrate show

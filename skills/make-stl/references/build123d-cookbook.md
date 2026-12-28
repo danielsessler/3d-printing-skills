@@ -51,6 +51,27 @@ You can import anything from `build123d` directly too (`from build123d import Ax
 - One function/module per part; export separate STLs per part (`export_part` each). Keep assembly transforms separate for reference; STL files should contain one part each (unless intentional print-in-place).
 - For mating parts, make the pocket slightly larger than the mating solid using `clearance` variables; add an `eps = 0.01` overlap for booleans so coplanar faces don't create non-manifold results.
 
+### Split a part and add pin holes
+
+```python
+from build123d import Keep, Plane, split
+
+CUT = 12.0                     # height of the joint
+PIN_D, PIN_DEPTH = 4.0, 6.0    # print pins separately, lying flat
+CLEARANCE = 0.1                # per side
+
+low = split(body, bisect_by=Plane.XY.offset(CUT), keep=Keep.BOTTOM)
+high = split(body, bisect_by=Plane.XY.offset(CUT), keep=Keep.TOP)
+for x, y in PIN_POSITIONS:     # asymmetric, so it fits only one way
+    low = hole(low, PIN_D + 2 * CLEARANCE, x, y, z=CUT - PIN_DEPTH)
+    high = hole(high, PIN_D + 2 * CLEARANCE, x, y, z=CUT, depth=PIN_DEPTH)
+
+export_part(low, "part_a.stl")
+export_part(high, "part_b.stl")   # rotate first if another side should face the bed
+```
+
+For screws, use a through `clearance_hole` in one piece and an insert or pilot `hole` in the other at the same x, y. Use `Plane.XZ` or `Plane.YZ` for vertical cuts.
+
 ## Common patterns
 
 ```python

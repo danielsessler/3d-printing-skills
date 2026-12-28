@@ -49,7 +49,7 @@ Work in millimetres, Z up, print orientation, **seated at Z=0**. Declare key dim
 
 Rules of thumb (details and numbers in `references/design-rules.md` and `references/materials-and-use-cases.md`):
 - **Floors from the use-case preset** (`3dps presets --json`): minimum wall thickness, perimeters, infill %, support policy, orientation priority. `dirty-workshop` = sturdy/impact-tolerant (≥1.6 mm walls / 3–4 perimeters, ≥25% infill, impact-friendly material like PETG/ASA, load along layers).
-- **Supports**: avoid by design by default. Keep overhangs within the material limit (often 45° from vertical; PLA ~50°); use chamfers, teardrops for horizontal holes, split parts along hidden planes, or rotate. Never rely on supports unless the user allows them or confirms after you show the cost.
+- **Supports**: avoid by design by default. Keep overhangs within the material limit (often 45° from vertical; PLA ~50°); use chamfers, teardrops for horizontal holes, split parts along hidden planes, or rotate. When a shape cannot print cleanly in any orientation, **suggest printing it as several pieces** to screw or glue together (see Splitting below). Never rely on supports unless the user allows them or confirms after you show the cost.
 - **Strength follows layers**: FDM parts are weakest across Z. Orient so tension/impact runs in XY; add fillets/ribs at stress risers; avoid loading screw bosses/necks across layers. Geometry checks are heuristics — tell the user a physical load test is required for structural parts.
 - **Fits**: default 0.2 mm per side clearance for sliding/removable fits; holes for M3 ≈ 3.4 mm; use `clearances` in the brief and print a test coupon when uncertain. Never assume a joint's intent — it is declared by the user.
 - **Material choice**: match environment (UV → ASA/PETG, not PLA in sun; heat → ABS/ASA/PA/PC; tough/rough → PETG/ASA; flex → TPU). Check `3dps presets --json`.
@@ -57,6 +57,24 @@ Rules of thumb (details and numbers in `references/design-rules.md` and `referen
 - **High-risk uses** (food, child, medical, mains, pressure, overhead, safety-critical): still model/verify geometry if asked, but do not claim safety; state certification limits. The safety gate is a ceiling that caps the verdict at CAUTION, never a passing grade.
 
 Useful helpers (from `threedps.helpers`): `box`, `cylinder`, `tube`, `hole`, `clearance_hole`, `teardrop_hole`, `tray`, `tray_lid`, `bracket_plate`, `l_bracket`, `at`, `seat`, `bounding_box_mm`, `export_part`, `check_export`. See `references/build123d-cookbook.md`.
+
+### Removing and hollowing material
+
+Before exporting, go through every feature in `part.py` and name its purpose: load, fit, fastening, clearance, stiffness, printability or looks.
+- **New design**: leave out anything without a purpose. Add no decorative or "just in case" features the user did not ask for.
+- **Existing part**: list features with no evident purpose, with location and expected saving, and ask before removing them. Record confirmed purposes in `brief.assumptions`.
+- **Thick areas**: use ribs, a pocket or a thinner section where nothing needs the bulk. Do not hollow by habit: a solid model already prints as walls plus sparse infill, and a cavity adds walls of its own. `3dps verify` reports `HOLLOW` when the net saving is worthwhile. Ask first, keep walls at the reported thickness, and keep solid material around screws, inserts and load paths.
+
+Re-verify afterwards and report the grams saved.
+
+### Splitting into pieces
+
+Suggest a split when it removes supports, avoids a long sagging bridge, gives a visible face a better finish, lets each piece print in its strongest orientation, or makes an oversized part fit. `3dps verify` tests cuts and reports a worthwhile one as `SPLIT`; you may also propose one from the design itself.
+
+Always ask first, because it adds assembly work and a seam. Offer **screws** (strong, can be reopened) or **glue** (simple, permanent). Then, in `part.py`:
+- cut on a hidden or natural edge and keep the joint out of the main load path;
+- add alignment pins, plus screw holes if screwed (recipe in `references/build123d-cookbook.md`);
+- export one STL per piece (`part_a.stl`, `part_b.stl`), each in its own print orientation, and verify each. Budgets apply to the sum of the pieces, so add their grams yourself.
 
 ### Editing existing work
 
@@ -95,17 +113,23 @@ Run with `<venv>/bin/python part.py`. STL is required; STEP can be exported alon
 <venv>/bin/3dps verify ./print-jobs/<slug>/part.stl --brief ./print-jobs/<slug>/brief.json
 ```
 
-This runs static checks + use-case/material rules + material-saving report and, when a slicer is configured, a headless slice for a **READY (sliced)** verdict. Artefacts land beside the job (`part.verify/`: `verify-report.json`, `verify-report.md`, `preview.svg`, and sliced `ready.3mf`/G-code when available). The judge always reads the newly written report, including when exit code is 1 (CAUTION) or 2 (FAIL).
+This runs static checks + use-case/material rules + material-saving report and, when a slicer is configured, a headless slice for a **READY (sliced)** verdict. The printed summary is the report; read it even when the exit code is 1 (CAUTION) or 2 (FAIL). Generated files stay in the git-ignored `3dps-output/` folder beside the part. **Do not write extra report, summary or notes files.**
 
-Read the report and iterate:
+The summary ends with `Can be improved (mode: ask|auto)`, following the user's setup choice:
+- **ask**: show the list with expected savings and apply only what the user picks.
+- **auto**: apply items tagged `auto` in `part.py` and re-verify, for at most 3 rounds; still ask about items tagged `ask user`.
+
+By verdict:
 - **FAIL** → fix the CAD source and re-export until it clears (or stop and ask the user if the fix needs a design/orientation/support decision they should make). Never mute checks to pass.
-- **CAUTION — TEST FIRST** → explain the warnings; if a test coupon is recommended, generate one (`3dps coupon --out <job>/coupon.stl`) and count its material/time (when slicing is available, requesting `coupon_requested: true` slices the coupon and includes it in whole-job totals); if supports are the issue, redesign first — enabling `supports_allowed: true` requires explicit user confirmation and even a successful supported slice stays CAUTION (`SUP-001` warning) until supports are removed.
+- **CAUTION — TEST FIRST** → explain the warnings; if a test coupon is recommended, generate one (`3dps coupon`, written to `./3dps-output/`) and count its material/time (when slicing is available, requesting `coupon_requested: true` slices the coupon and includes it in whole-job totals); if supports are the issue, redesign first — enabling `supports_allowed: true` requires explicit user confirmation and even a successful supported slice stays CAUTION (`SUP-001` warning) until supports are removed.
 - **PASS (static)** / **READY (sliced)** → report the verdict honestly (sliced beats static; static never proves fit/strength; READY requires validated presets, clean G-code readback, reported grams/time and whole-job budgets within limits).
 - If the material budget is exceeded, use whole-job totals (quantity × per-copy + coupon, sliced when available; otherwise heuristic) and apply savings tips without going below the use-case floors; never suggest lowering infill below the preset floor — show the trade-off and ask the user which constraint to relax.
 
 ## 6. Hand off
 
-Tell the user:
-- file paths (`part.stl`, `part.py`, `brief.json`, report/preview; sliced 3MF/G-code if any),
-- verdict + key measurements + material/time estimate (and the sliced values if available),
-- choices/assumptions made, what is unverified (strength, safety, exact fit), and next step (test coupon / load test / print).
+Keep it short, in chat. Tell the user:
+- the verdict and the file to print (sliced `ready.3mf` if available, otherwise `part.stl`), plus `part.py` for later edits,
+- **what improved** across the runs: grams, percent and time saved since the first version, and issues fixed (sliced or estimated, as the tool states),
+- the before/after picture `3dps-output/part/changes.jpg`, shown inline if possible,
+- **what can still be improved**, with the saving and trade-off of each option, including possibly unnecessary features and hollowing,
+- assumptions, what is unverified (strength, safety, exact fit), and the next step (coupon, load test or print).
