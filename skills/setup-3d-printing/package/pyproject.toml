@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "3dps"
+version = "0.1.0"
+description = "Shared engine for 3D-printing agent skills: print briefs, static printability checks, use-case rules, slicer adapters, material-saving estimates, coupons."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "build123d>=0.15,<0.16",
+    "trimesh>=5.2,<6",
+    "manifold3d>=4,<5",
+    "numpy>=2,<3",
+    "scipy>=1.14",
+    "rtree>=1.2",
+    "lxml>=5",
+    "printlint @ git+https://github.com/saphid/printlint@v0.7.0",
+]
+
+[project.scripts]
+"3dps" = "threedps.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"threedps" = ["data/*.json"]

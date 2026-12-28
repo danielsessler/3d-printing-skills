@@ -1,0 +1,66 @@
+# Design rules for printable FDM parts
+
+Use-case presets set the floors; these are the reasons and practical techniques. All numbers are millimetres and desktop-FDM heuristics — prefer the material datasheet and the user's calibration.
+
+## Orientation and strength
+
+- Print layers stack in **Z**; the bond between layers is the weakest direction. Parts split or delaminate along layer lines before the plastic itself fails.
+- Put **tensile, bending and impact loads in XY** (in-plane) whenever possible. Avoid hanging loads across Z, and avoid thin necks loaded in Z (printlint flags narrow Z-loaded necks).
+- A bracket's upright is strongest if printed lying on its side (layers running along the arm), trading surface finish/bed contact against strength. Show the trade-off when orientation matters.
+- Add **fillets/ribs** at inside corners and stress risers; sharp internal corners concentrate stress. Reinforce screw bosses with ribs; avoid relying on a single perimeter around a hole.
+- Geometry rules are heuristics — structural parts need a physical load test before trusting them. Say so.
+
+## Supports and overhangs
+
+- Overhang angle is measured from vertical: 0° = vertical wall, 45° = typical safe limit, 90° = horizontal ceiling. Default limits: ~45° (PETG/ASA/ABS/TPU), ~50° (PLA); use calibrated `max_overhang_deg` if present.
+- Avoid supports unless the user allows them (supports cost material/time and leave marks):
+  - rotate the part so the overhang becomes a wall or a supported face;
+  - add **chamfers** (45° underside) or a **teardrop profile** for horizontal holes (`teardrop_hole` helper; roof on +Z);
+  - split along a hidden plane and glue/screw/join (design alignment features, e.g. pins/pockets with 0.2–0.3 mm clearance);
+  - redesign cantilevers as sloped/arched forms (≤45°) or add gussets.
+- **Bridges** (horizontal spans between two supports) can print without support for short spans (~10–20 mm depending on cooling/material); keep spans short, add a mid-support feature, or allow supports. Long ceilings sag.
+- Overhangs start at the first layer above the bed; a small 45° chamfer on the bottom edge also helps first-layer elephants-foot and removal.
+
+## Walls, infill, material saving
+
+- Minimum wall thickness must be ≥ nozzle diameter (impossible below that) and above the use-case floor (see materials/use-cases table). Thin walls fail the use case even when the printer can form them.
+- Slicer walls (perimeters) build the skin; infill supports top surfaces. **Shell + infill beats a solid block** for material saving; only make solid where load paths or top surfaces need it.
+- `dirty-workshop` (rough/abusive): ≥1.6 mm walls, 3–4 perimeters, ≥25% infill, impact-tolerant material (PETG/ASA class), sturdy orientation, fillets. Don't shave below these to save material.
+- `mechanical-load`: ≥1.8 mm walls, 4 perimeters, ≥30% infill, load along XY.
+- `decorative`: can use 0.8 mm walls / 2 perimeters / 10% infill and low material priority.
+- Savings levers, in order of preference: eliminate supports by geometry/orientation → reduce over-travel/height → reduce perimeters toward the use-case minimum only when `efficiency_priority` is `material`/`time` → hollow/tray/split → coupon instead of full reprints. The preset `infill_pct` **is** the use-case floor; never suggest lowering infill below it (verify no longer emits below-floor infill tips). **Never silently go below the strength floor**; present each trade-off.
+- Heuristic mass in `3dps` estimates shell+infill from mesh volume/surface area and supports from non-bridge overhang footprint; whole-job totals multiply by `quantity` and add the coupon (sliced actual when available, else heuristic of the actual coupon geometry without supports). Slice with real presets for measured grams/time; unmeasured budgets cap at CAUTION.
+- Bridges are classified separately from cantilevers: a horizontal underside supported by vertical walls on two opposing sides with span within the guideline (~20 mm) is a bridge (warning only if longer); one-sided or unsupported ceilings are overhangs requiring supports. Exact 45° chamfers pass with a 0.5° tolerance.
+
+## Holes, fits and fasteners
+
+- Holes near the bed print slightly small/oval; add a small chamfer/counterbore. Vertical holes print roundest; horizontal holes in FDM sag/ovalise — use teardrops or print vertical where precision matters.
+- For FDM, hole diameters tend to come out undersized by ~0.1–0.4 mm depending on printer/material; calibrate with the coupon.
+- Per-side clearance defaults (heuristic, desktop FDM, 0.4 mm nozzle):
+  - press: 0–0.05
+  - snug: 0.05–0.15
+  - removable: 0.15–0.30
+  - sliding: 0.20–0.40
+  - rotating: 0.25–0.50
+- Standard clearance holes: M3 → 3.4 mm, M4 → 4.5 mm, M5 → 5.5 mm (nominal + ~0.4 mm). Heat-set inserts need the insert datasheet hole; bearings/magnets need their own pockets.
+- Declare every intended fit in `brief.clearances` with `kind` and `measured_mm`; if you don't know the printer's real clearance, recommend a test coupon instead of guessing.
+- **Print-in-place / multiple bodies**: every body must touch the bed; leave ≥0.2–0.4 mm clearance between mating faces; declare `bodies` in the brief; verify checks clearance only if declared.
+
+## Assembly and motion
+
+- Declare moving parts and intended motion range; verify with a physical prototype/coupon when motion is critical.
+- Provide screw access and insertion paths; avoid captive parts that cannot be assembled.
+- Avoid support material inside joints, threads or moving surfaces.
+
+## Material and environment
+
+- Outdoor/UV: ASA best, PETG acceptable for milder exposure, **avoid PLA** (embrittles/softens in sun/heat).
+- Heat: PLA softens ~50–60 °C, PETG ~65–80 °C, ABS/ASA ~85–105 °C, PA ~90–120 °C, PC ~110–130 °C. Keep margin; test at temperature for safety-relevant heat use.
+- Wet/chemical: PETG/PA/PP class; check chemical compatibility.
+- Rough/impact: PETG/ASA/PA; avoid brittle PLA.
+- Flexible: TPU; thin walls + low infill = softer; thicker = firmer.
+- Food/child/medical/mains/pressure/overhead/safety-critical: not certifiable by this workflow; require certified material/process/professional testing.
+
+## Safety gate
+
+Always state limits for high-risk uses; never call a print "safe" or "certified". The verify report caps at `CAUTION — TEST FIRST` and marks the gate.

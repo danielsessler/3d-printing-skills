@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+print-jobs/
+*.verify/
+*.egg-info/
+build/
+dist/
+.DS_Store
+*.egg-info/
+skills/setup-3d-printing/package/build/

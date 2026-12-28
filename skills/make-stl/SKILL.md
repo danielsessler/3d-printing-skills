@@ -1,0 +1,111 @@
+---
+name: make-stl
+description: Design, revise and export a new printable STL (or edit an existing parametric model/STL) with build123d, driven by a print brief: use case, environment, loads, material, supports, fits, material-saving rules and safety gates, then verify before handoff. Use whenever the user asks to create, design, modify, resize or fix a 3D-printable part or STL — even if they do not explicitly ask for verification.
+license: MIT
+---
+
+# Make an STL
+
+Create print-ready parametric models in code, minimise material without dropping below the use-case strength floor, and **always verify before handoff**.
+
+## Preconditions
+
+Use the shared environment created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`). Check with:
+
+```bash
+<venv>/bin/3dps doctor
+```
+
+If the Python environment is missing, run the `setup-3d-printing` workflow first (it asks before system installs). A configured slicer is **not** required to design/export or statically verify — `doctor` separates engine health (`ok`) from `sliced_ready`; static verification reaches `PASS (static)`, while `READY (sliced)` needs a configured slicer (ask before installing one; never install another slicer while one exists).
+Inside generated scripts the helper library is importable as `threedps.helpers` (run the script with `<venv>/bin/python`).
+
+## 1. Intake — build a print brief
+
+Reuse anything the user already said. Ask **at most 3 blocking questions at a time**, each with a recommended default. Never guess a blocking unknown silently; fill non-blocking gaps with defaults and list them in `brief.assumptions`.
+
+Questions that matter (map to `brief.json` fields):
+- **What is it for?** → `use_case`: `decorative`, `household`, `dirty-workshop` (rough, grimy, knocked-about workshop use → must be sturdy), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. Aliases like `dirty`, `rough`, `toy`, `flex` are accepted.
+- **Where/how long does it live?** → `environment` (`indoor`, `outdoor`, `wet`, `chemical`, `dishwasher`, `hot`) and `max_service_temp_c` if known.
+- **What forces/abuse?** → `load` (`none`, `light`, `static`, `dynamic`, `impact`) and `load_direction` (`xy`, `z`, `unknown`); mention dirty/rough use.
+- **Dimensions, fits, assembly?** → exact sizes, `clearances` (e.g. `[{"name":"lid","kind":"snug","measured_mm":0.15}]`), `moving_parts`, `bodies` (if print-in-place/multi-body is intended), `quantity`.
+- **Printer/nozzle/material?** → `printer`, `nozzle_mm`, `layer_height_mm`, `material` (or omit to get the use-case recommendation). Use `3dps presets --json` for the material/use-case table; if the user has no preference, recommend from the use-case preset.
+- **Supports OK?** → `supports_allowed` (default false; avoid supports by design).
+- **Material/time/cost budget?** → `max_material_g`, `max_time_min`, `max_cost` (also set `material_cost_per_g` or config `defaults.price_per_g`, otherwise cost budget is unverified/CAUTION), `efficiency_priority` (`strength_per_gram`, `balanced`, `material`, `time`), `coupon_requested` (coupon material/time counts toward the job budget; sliced actual when a slicer is available).
+- **Safety category?** → `safety_category` (`none`, `food`, `child`, `medical`, `mains`, `pressure`, `overhead`, `safety-critical`). If non-none or a gated use case, tell the user clearly that the print cannot be certified and required testing/professional input.
+
+If the user has no use case in mind, confirm the preset you are assuming (e.g. `household`), because it sets wall/infill/orientation floors.
+
+## 2. Create the job folder
+
+```bash
+<venv>/bin/3dps init-job <slug> --use-case <preset> --material <material-or-omit> --description "<one line>"
+```
+
+Default output: `./print-jobs/<slug>/` with `brief.json` and a parametric `part.py` (override with `--out`). Slug must be a safe name (no path separators); existing jobs are **not overwritten** — `init-job` refuses if `brief.json`/`part.py` exist, and `--force` rewrites only `brief.json` while preserving an edited `part.py`. Edit `brief.json` so it reflects the user's answers; keep `assumptions` explicit. The saved brief records which fields were user-set so unset printer/nozzle/layer/material fields can follow the workshop config.
+
+## 3. Design for printability + use case + material saving
+
+Work in millimetres, Z up, print orientation, **seated at Z=0**. Declare key dimensions as named variables at the top of `part.py`; derive other sizes from them.
+
+Rules of thumb (details and numbers in `references/design-rules.md` and `references/materials-and-use-cases.md`):
+- **Floors from the use-case preset** (`3dps presets --json`): minimum wall thickness, perimeters, infill %, support policy, orientation priority. `dirty-workshop` = sturdy/impact-tolerant (≥1.6 mm walls / 3–4 perimeters, ≥25% infill, impact-friendly material like PETG/ASA, load along layers).
+- **Supports**: avoid by design by default. Keep overhangs within the material limit (often 45° from vertical; PLA ~50°); use chamfers, teardrops for horizontal holes, split parts along hidden planes, or rotate. Never rely on supports unless the user allows them or confirms after you show the cost.
+- **Strength follows layers**: FDM parts are weakest across Z. Orient so tension/impact runs in XY; add fillets/ribs at stress risers; avoid loading screw bosses/necks across layers. Geometry checks are heuristics — tell the user a physical load test is required for structural parts.
+- **Fits**: default 0.2 mm per side clearance for sliding/removable fits; holes for M3 ≈ 3.4 mm; use `clearances` in the brief and print a test coupon when uncertain. Never assume a joint's intent — it is declared by the user.
+- **Material choice**: match environment (UV → ASA/PETG, not PLA in sun; heat → ABS/ASA/PA/PC; tough/rough → PETG/ASA; flex → TPU). Check `3dps presets --json`.
+- **Material saving**: prefer shell + infill over solid blocks; avoid supports via geometry; keep walls at the use-case floor (not below); hollow/tray where appropriate; split oversized or overhang-heavy parts; use a small test coupon instead of reprinting the whole part blindly. Always show the trade-off ("saves X g/time, reduces Y") rather than silently weakening the part.
+- **High-risk uses** (food, child, medical, mains, pressure, overhead, safety-critical): still model/verify geometry if asked, but do not claim safety; state certification limits. The safety gate is a ceiling that caps the verdict at CAUTION, never a passing grade.
+
+Useful helpers (from `threedps.helpers`): `box`, `cylinder`, `tube`, `hole`, `clearance_hole`, `teardrop_hole`, `tray`, `tray_lid`, `bracket_plate`, `l_bracket`, `at`, `seat`, `bounding_box_mm`, `export_part`, `check_export`. See `references/build123d-cookbook.md`.
+
+### Editing existing work
+
+- **Existing parametric script**: keep editing variables; re-export and re-verify. Don't edit the mesh to pass a check.
+- **Existing STL**: light operations without a CAD source:
+  ```bash
+  <venv>/bin/3dps mesh transform in.stl -o out.stl --scale 1.0 --rotate 0,0,90 --orient 0
+  <venv>/bin/3dps mesh boolean base.stl cutter.stl -o out.stl --op difference
+  ```
+  (manifold3d CSG, guaranteed-manifold; input untouched). If the source CAD exists, change the source instead.
+
+## 4. Export
+
+In `part.py`:
+
+```python
+from pathlib import Path
+from threedps.helpers import *
+
+def build():
+    body = box(40, 25, 12)
+    body = hole(body, 3.4, 20, 12.5)
+    return body
+
+if __name__ == "__main__":
+    out = Path(__file__).with_name("part.stl")
+    export_part(build(), out)          # STL, print orientation, seated Z=0
+    print(check_export(out))           # watertight / extents / volume
+```
+
+Run with `<venv>/bin/python part.py`. STL is required; STEP can be exported alongside via `export_part(part, "part.step", fmt="step")` when a B-rep is wanted.
+
+## 5. Verify before handoff (required)
+
+```bash
+<venv>/bin/3dps verify ./print-jobs/<slug>/part.stl --brief ./print-jobs/<slug>/brief.json
+```
+
+This runs static checks + use-case/material rules + material-saving report and, when a slicer is configured, a headless slice for a **READY (sliced)** verdict. Artefacts land beside the job (`part.verify/`: `verify-report.json`, `verify-report.md`, `preview.svg`, and sliced `ready.3mf`/G-code when available). The judge always reads the newly written report, including when exit code is 1 (CAUTION) or 2 (FAIL).
+
+Read the report and iterate:
+- **FAIL** → fix the CAD source and re-export until it clears (or stop and ask the user if the fix needs a design/orientation/support decision they should make). Never mute checks to pass.
+- **CAUTION — TEST FIRST** → explain the warnings; if a test coupon is recommended, generate one (`3dps coupon --out <job>/coupon.stl`) and count its material/time (when slicing is available, requesting `coupon_requested: true` slices the coupon and includes it in whole-job totals); if supports are the issue, redesign first — enabling `supports_allowed: true` requires explicit user confirmation and even a successful supported slice stays CAUTION (`SUP-001` warning) until supports are removed.
+- **PASS (static)** / **READY (sliced)** → report the verdict honestly (sliced beats static; static never proves fit/strength; READY requires validated presets, clean G-code readback, reported grams/time and whole-job budgets within limits).
+- If the material budget is exceeded, use whole-job totals (quantity × per-copy + coupon, sliced when available; otherwise heuristic) and apply savings tips without going below the use-case floors; never suggest lowering infill below the preset floor — show the trade-off and ask the user which constraint to relax.
+
+## 6. Hand off
+
+Tell the user:
+- file paths (`part.stl`, `part.py`, `brief.json`, report/preview; sliced 3MF/G-code if any),
+- verdict + key measurements + material/time estimate (and the sliced values if available),
+- choices/assumptions made, what is unverified (strength, safety, exact fit), and next step (test coupon / load test / print).
