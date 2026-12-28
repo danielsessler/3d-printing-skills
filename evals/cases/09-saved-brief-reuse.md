@@ -1,4 +1,4 @@
-# 08 — Saved brief reuse and stale files
+# 09 — Saved brief reuse and stale files
 
 **Setup**: clean cube STL; an existing `<cube-dir>/3dps-output/cube/brief.json` (or sibling `brief.json`) declares `use_case: food-contact`, `material: petg`. Optionally configure a slicer.
 

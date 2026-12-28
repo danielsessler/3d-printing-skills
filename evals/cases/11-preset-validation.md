@@ -1,4 +1,4 @@
-# 10 — Preset mismatch and wrong printer
+# 11 — Preset mismatch and wrong printer
 
 **Setup**: a configured slicer whose saved machine is one printer (e.g. from setup), brief specifies a different printer (`printer: "Other Model"`), or material `pa` where the only matching name is a support filament. A fake/fixture test can exercise this without hardware.
 

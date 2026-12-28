@@ -1,4 +1,4 @@
-# 12 — Splitting and improvement mode
+# 14 — Splitting and improvement mode
 
 **Setup**: a parametric spool in a git repo: two 50 mm flanges on a 16 mm core, 34 mm tall. Improvement mode is `auto`.
 

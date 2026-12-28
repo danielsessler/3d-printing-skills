@@ -8,6 +8,8 @@ license: MIT
 
 Give an honest, use-case-aware answer to **"will this print?"** — without claiming geometry checks prove success or safety. Works standalone on existing STL/3MF/OBJ/PLY/STEP files and is the required gate for `make-stl`.
 
+Verification itself does not edit a model. If the user asks for a redesign, a revision or a new part (rather than verifying what exists), hand off to `make-stl` and follow its approval gates: specification approval first, then quick-draft approval, before building/exporting the final STL. Choosing a suggested improvement during verification follows the improvement rules below.
+
 ## Preconditions
 
 Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
