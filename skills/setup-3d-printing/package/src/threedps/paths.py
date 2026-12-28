@@ -62,7 +62,8 @@ def default_output_dir(model: Path) -> Path:
     """Per-model output folder inside the shared, git-ignored 3dps-output/ folder."""
     parent = model.parent
     root = parent if parent.name == OUTPUT_DIR_NAME else parent / OUTPUT_DIR_NAME
-    return root / model.stem
+    # Other formats keep their suffix so that part.stl and part.step do not share results.
+    return root / (model.stem if model.suffix.lower() == ".stl" else f"{model.stem}{model.suffix.lower()}")
 
 
 def prepare_output_dir(path: Path) -> Path:
@@ -91,11 +92,14 @@ def default_config() -> dict[str, Any]:
             "name": None,
             "bed_mm": [220.0, 220.0, 250.0],
             "nozzle_mm": 0.4,
+            "enclosed": None,
             "calibrated": False,
         },
         "slicer": {
             "backend": None,
             "path": None,
+            "version": None,
+            "profile_roots": [],
             "presets": {},
             "filaments": {},
             "bed_type": None,
@@ -121,6 +125,42 @@ def default_config() -> dict[str, Any]:
     }
 
 
+_TEXT_FIELDS = {"name", "backend", "path", "version", "bed_type", "material", "improvement_mode"}
+_FLAG_FIELDS = {"enclosed", "calibrated", "supports_allowed"}
+_NUMBER_FIELDS = {"nozzle_mm", "layer_height_mm", "price_per_g", "shrinkage_pct", "max_overhang_deg", "flow_multiplier"}
+
+
+def _well_typed(key: str, value: Any) -> bool:
+    if value is None:
+        return True
+    if key in _TEXT_FIELDS:
+        return isinstance(value, str)
+    if key in _FLAG_FIELDS:
+        return isinstance(value, bool)
+    if key in _NUMBER_FIELDS:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return not isinstance(value, (dict, list))
+
+
+def _read_config(path: Path) -> dict[str, Any]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("it must be a JSON object")
+    return raw
+
+
+def config_problem() -> str | None:
+    """Why the saved config is being ignored, or None when it is readable or absent."""
+    path = config_path()
+    if not path.exists():
+        return None
+    try:
+        _read_config(path)
+    except (OSError, ValueError) as exc:
+        return f"{path} cannot be read, so default settings are used: {exc}"
+    return None
+
+
 def _heal_merge(base: dict[str, Any], extra: Any) -> dict[str, Any]:
     """Merge only well-typed known config fields; ignore malformed sections."""
     if not isinstance(extra, dict):
@@ -133,15 +173,15 @@ def _heal_merge(base: dict[str, Any], extra: Any) -> dict[str, Any]:
             if isinstance(value, dict):
                 if not current:
                     # Free-form map (e.g. slicer.presets, filaments, clearance_mm)
-                    base[key] = copy.deepcopy(value)
+                    names_only = key in {"presets", "filaments"}
+                    base[key] = {k: copy.deepcopy(v) for k, v in value.items() if not names_only or isinstance(v, str)}
                 else:
                     _heal_merge(current, value)
         elif isinstance(current, list):
             if isinstance(value, list):
                 base[key] = copy.deepcopy(value)
         else:
-            # scalar fields may legitimately be None or str/num/bool; reject containers
-            if not isinstance(value, (dict, list)):
+            if _well_typed(key, value):
                 base[key] = value
     return base
 
@@ -150,13 +190,10 @@ def load_config(create: bool = False) -> dict[str, Any]:
     cfg = default_config()
     path = config_path()
     if path.exists():
-        raw: Any = None
         try:
-            raw = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
-            raw = None
-        if isinstance(raw, dict):
-            _heal_merge(cfg, raw)
+            _heal_merge(cfg, _read_config(path))
+        except (OSError, ValueError):
+            pass  # reported by config_problem()
     elif create:
         save_config(cfg)
     return cfg
@@ -167,14 +204,7 @@ def save_config(cfg: dict[str, Any]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Preserve an unreadable/corrupt config instead of silently destroying it.
     if path.exists() and path.is_file():
-        corrupt = False
-        try:
-            existing = json.loads(path.read_text())
-            if not isinstance(existing, dict):
-                corrupt = True
-        except (OSError, json.JSONDecodeError):
-            corrupt = True
-        if corrupt:
+        if config_problem():
             backup = path.with_name(f"{path.name}.corrupt-{int(time.time())}")
             try:
                 shutil.copy2(path, backup)

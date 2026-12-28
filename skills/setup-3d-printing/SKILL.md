@@ -40,7 +40,7 @@ python3 <this-skill-dir>/scripts/setup.py --yes
 Check environment any time:
 
 ```bash
-<venv>/bin/3dps doctor
+<venv>/bin/3dps doctor --require 0.4.0
 ```
 
 ### 2. Detect what is installed
@@ -79,7 +79,7 @@ Optional explicit overrides if auto-selection is wrong: `--machine-preset`, `--p
 - maps compatible filament presets for every supported material (canonical names; aliases like `nylon` accepted),
 - saves to `~/.config/3d-printing-skills/config.json`.
 
-**Show the selected presets, derived bed size, bed type and printer name to the user and ask them to confirm** before relying on them. If the user does not know or no printer is connected, auto-selection is reported with a note — confirm it and say the profile is uncalibrated. Changing only the layer height at verify time picks the nearest profile and overrides layer height; an unavailable nozzle size is an error.
+**Show the selected presets, derived bed size, bed type and printer name to the user and ask them to confirm** before relying on them. `--printer` or `--machine-preset` is required the first time: the tool never guesses a printer. If the user does not know the model, help them find it, or stay with static checks. Changing only the layer height at verify time picks the nearest profile and overrides layer height; an unavailable nozzle size is an error.
 
 **PrusaSlicer note**: v1 needs explicit absolute, existing `.ini` paths via `--machine-preset`, `--process-preset`, `--filament-preset`; check with `3dps setup presets --backend prusaslicer`. The filament preset must match the brief material. Bambu Studio and OrcaSlicer auto-resolve JSON presets.
 
@@ -95,6 +95,14 @@ Always ask this, even when no slicer is installed: *"When a check finds somethin
 ```
 
 Never choose for the user. Until they answer, `ask` applies. Re-run the command to change it.
+
+Also ask *"Does your printer have an enclosure?"* It decides whether large ABS, ASA or nylon parts and any PC part get a warping warning:
+
+```bash
+<venv>/bin/3dps setup preferences --enclosure <yes|no>
+```
+
+The answer is cleared when a different printer is configured.
 
 ### 5. Optional calibration
 

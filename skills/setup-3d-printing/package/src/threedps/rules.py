@@ -181,6 +181,7 @@ def estimate_material(
     coupon_requested: bool = False,
     coupon_g: float = 0.0,
     coupon_time_min: float = 0.0,
+    layer_height_mm: float = 0.2,
 ) -> dict[str, Any]:
     """Heuristic filament/time estimate from mesh volume, surface area and supports."""
     mat = material_info(material_key) or {"density_g_cm3": 1.24, "name": material_key}
@@ -199,12 +200,17 @@ def estimate_material(
     support_g = support_vol * density / 1000.0
     total_one = part_g + support_g + purge_g
     total_g = total_one * quantity + (float(coupon_g) if coupon_requested else 0.0)
-    # Effective plastic throughput ~5 mm3/s on a typical modern FDM printer.
-    time_one_min = (part_vol + support_vol) / 5.0 / 60.0
+    # Fitted to 68 Bambu Studio slices of 17 parts for a fast enclosed printer.
+    height = float((metrics.get("extents_mm") or [0, 0, 0])[2])
+    layers = max(1.0, height / layer_height_mm)
+    # Finer nozzles and layers push less plastic; the hotend limits the coarse end.
+    flow_mm3_s = min(12.5 * (nozzle_mm / 0.4) * (layer_height_mm / 0.2), 18.0)
+    per_layer_s = max(float(mat.get("min_layer_time_s", 5)), 1.6 + (part_vol + support_vol) / layers / flow_mm3_s)
+    time_one_min = 1.5 + layers * per_layer_s / 60.0
     total_time_min = time_one_min * quantity + (float(coupon_time_min) if coupon_requested else 0.0)
     return {
         "method": "heuristic",
-        "note": "Heuristic estimate from mesh volume/surface area and use-case settings; typically ±20-30%. Slice for measured values.",
+        "note": "Heuristic estimate from mesh volume/surface area and use-case settings. Weight is typically within ±30%; time assumes a fast printer, can be off by half, and is longer on slower printers or with nozzles below 0.4 mm. Slice for measured values.",
         "material": material_key,
         "density_g_cm3": density,
         "settings_used": {
@@ -339,6 +345,19 @@ def evaluate(
             category="material",
             message=f"{material['name']} is not preferred for '{brief['use_case']}' (preferred: {', '.join(materials().get(p, {}).get('name', p) for p in prefs)}).",
             fix=f"Use {prefs[0]} or justify keeping {material_key}.",
+        )
+    footprint = max((metrics.get("extents_mm") or [0, 0])[:2])
+    printer_cfg = config.get("printer") if isinstance(config.get("printer"), dict) else {}
+    enclosure = material.get("enclosure")
+    if printer_cfg.get("enclosed") is not True and (enclosure == "required" or (enclosure == "recommended" and footprint > 100)):
+        known = "the printer has none" if printer_cfg.get("enclosed") is False else "it is not known whether the printer has one"
+        _finding(
+            findings,
+            fid="MAT-009",
+            severity="warning",
+            category="material",
+            message=f"{material['name']} needs an enclosure to print this without warping or cracking, and {known}.",
+            fix="Record it with `3dps setup preferences --enclosure yes|no`; without one, use PETG, a smaller part or a brim.",
         )
     env = brief.get("environment", "indoor")
     if env == "outdoor" or preset.get("requires_uv_resistance"):
@@ -476,6 +495,33 @@ def evaluate(
             message=f"Implausible size {metrics.get('extents_mm')} mm; STL has no units (exported in inches/cm/m?).",
             fix="Scale to millimetres in CAD or slicer and re-export.",
         )
+    size = metrics.get("extents_mm") or [0.0, 0.0, 0.0]
+    expected = brief.get("size_mm")
+    if expected:
+        pairs = list(zip(sorted(size), sorted(expected)))
+        if any(abs(have - want) > max(0.5, want * 0.01) for have, want in pairs):
+            ratio = sorted(want / have for have, want in pairs if have > 0)
+            unit = next(
+                (name for name, factor in (("inches", 25.4), ("centimetres", 10.0), ("metres", 1000.0)) if len(ratio) == 3 and abs(ratio[0] / factor - 1) < 0.02 and abs(ratio[2] / factor - 1) < 0.02),
+                None,
+            )
+            _finding(
+                findings,
+                fid="SIZE-001",
+                severity="error",
+                category="mesh",
+                message=f"The model measures {size} mm, but the brief expects {expected} mm." + (f" It looks exported in {unit}." if unit else ""),
+                fix="Export the model in millimetres at the intended size, or correct brief.size_mm.",
+            )
+    elif metrics.get("unitless_format") and metrics.get("units_plausible") and max(size) < 10.0:
+        _finding(
+            findings,
+            fid="SIZE-002",
+            severity="warning",
+            category="mesh",
+            message=f"The model is only {max(size):g} mm at its largest. This file format has no units; if it was exported in inches, the part is {max(size) * 25.4:.0f} mm.",
+            fix="Confirm the real size with the user and record it in brief.size_mm.",
+        )
     if not metrics.get("fits_bed_current"):
         if metrics.get("fits_bed_if_xy_swapped"):
             _finding(
@@ -495,6 +541,15 @@ def evaluate(
                 message=f"Part {metrics.get('extents_mm')} exceeds the {metrics.get('bed_mm')} build volume.",
                 fix="Scale, split the part along a hidden plane, or use a larger printer.",
             )
+    if metrics.get("clears_blocked_bed_area") is False:
+        _finding(
+            findings,
+            fid="BED-006",
+            severity="error",
+            category="bed",
+            message="Part fits the bed size but cannot avoid the area this printer keeps clear (for example for purging or cutting).",
+            fix="Make the part a little smaller, cut the corner that overlaps, or split it.",
+        )
     if not metrics.get("seated_at_z0"):
         _finding(
             findings,
@@ -672,6 +727,30 @@ def evaluate(
         if frac <= 0.02 and min_mm < floor * 1.1:
             coupon_recommended = True
 
+    floors = metrics.get("thin_floors") or {}
+    thinnest = floors.get("min_mm")
+    # Ignore specks such as the bottom of engraved text.
+    if isinstance(thinnest, (int, float)) and thinnest < floor - 0.01 and float(floors.get("thin_area_mm2") or 0.0) >= 20.0:
+        weak = thinnest < floor / 2 - 0.01
+        _finding(
+            findings,
+            fid="FLOOR-001",
+            severity="error" if weak else "warning",
+            category="walls",
+            message=f"Floor or flat section only {thinnest:g} mm thick ({floors['thin_area_mm2']:g} mm² of surface); the {brief['use_case']} minimum for walls is {floor:g} mm.",
+            fix=f"Thicken it to at least {floor:g} mm, or confirm that nothing rests on or pulls at it.",
+            location=floors.get("spots", [])[:5],
+        )
+    if str(floors.get("method") or "").endswith("failed"):
+        _finding(
+            findings,
+            fid="FLOOR-002",
+            severity="warning",
+            category="walls",
+            message="Floor thickness could not be measured.",
+            fix="Check floor thickness in CAD or in the sliced preview.",
+        )
+
     # 5. Fits
     if _fit_findings(brief, calibration, findings):
         coupon_recommended = True
@@ -725,7 +804,7 @@ def evaluate(
                 skip_rules.add("P001")
             if "MESH-001" in ids or "BED-003" in ids:
                 skip_rules.add("P003")
-            if "BED-001" in ids or "BED-002" in ids:
+            if ids & {"BED-001", "BED-002"}:
                 skip_rules.add("P002")
             if "MESH-004" in ids or "MESH-005" in ids or brief.get("bodies") == metrics.get("body_count"):
                 skip_rules.add("P004")
@@ -735,7 +814,7 @@ def evaluate(
                 calibration.get("max_overhang_deg") is not None
             ):
                 skip_rules.add("P005")
-            if "WALL-001" in ids or "WALL-002" in ids:
+            if ids & {"WALL-001", "WALL-002", "FLOOR-001"}:
                 skip_rules.add("P006")
             for f in lint_result.get("failed_findings") or []:
                 rule = str(f.get("rule") or "")
@@ -789,6 +868,7 @@ def evaluate(
         coupon_requested=coupon_requested,
         coupon_g=coupon_g,
         coupon_time_min=coupon_time_min,
+        layer_height_mm=float(brief.get("layer_height_mm") or 0.2),
     )
     wall_saving: dict[str, Any] | None = None
     min_perimeters = int(preset.get("min_perimeters", 1))
@@ -798,7 +878,13 @@ def evaluate(
         )
         saves_g = round(estimate["part_g"] - thinner["part_g"], 2)
         if saves_g >= 0.2:
-            wall_saving = {"from_perimeters": perimeters, "to_perimeters": min_perimeters, "saves_g": saves_g}
+            wall_saving = {
+                "from_perimeters": perimeters,
+                "to_perimeters": min_perimeters,
+                "saves_g": saves_g,
+                "shell_mm": round(min_perimeters * estimate["settings_used"]["line_width_mm"], 2),
+                "min_wall_mm": float(preset.get("min_wall_mm", 1.2)),
+            }
     price_per_g = brief.get("material_cost_per_g")
     if price_per_g is None:
         cfg_defaults = config.get("defaults") if isinstance(config.get("defaults"), dict) else {}

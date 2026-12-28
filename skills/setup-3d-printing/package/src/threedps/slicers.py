@@ -529,6 +529,11 @@ def _printer_matches(printer_name: str, preset_name: str) -> bool:
     return q in preset
 
 
+def _printer_of(machine_preset: str) -> str:
+    """Machine preset name without its nozzle size."""
+    return re.sub(r"\s*\d+(?:\.\d+)?\s*(?:mm\s*)?nozzle\b.*$", "", machine_preset, flags=re.IGNORECASE).strip()
+
+
 def _nozzle_tag(nozzle_mm: float) -> str:
     return f"{nozzle_mm:g} nozzle"
 
@@ -543,6 +548,11 @@ def select_machine(
     names = index.names("machine")
     if not names:
         raise SlicerError("No machine presets found.")
+    if not printer_name and len({_printer_of(n) for n in names}) > 1:
+        # Any guess would slice for someone else's machine.
+        raise SlicerError(
+            "No printer is set. Choose one with `3dps setup configure --printer '<model>'` or set brief.printer."
+        )
     tag = _nozzle_tag(nozzle_mm)
     candidates = [n for n in names if tag in n.lower()]
     if not candidates:
@@ -1019,9 +1029,8 @@ def _validate_effective_settings(
     return {"warnings": warnings, "failures": failures}
 
 
-def _clean_generated_outputs(out_dir: Path) -> None:
-    for name in ("ready.3mf", "ready.gcode", "plate_1.gcode", "result.json"):
-        p = out_dir / name
+def clean_generated_outputs(out_dir: Path) -> None:
+    for p in (out_dir / "ready.3mf", out_dir / "ready.gcode", out_dir / "result.json", *out_dir.glob("plate_*.gcode")):
         if p.exists() and p.is_file():
             try:
                 p.unlink()
@@ -1475,7 +1484,9 @@ def slice_model(
             if machine and printer_name and not _printer_matches(printer_name, machine):
                 machine = None
             if not machine:
-                machine = select_machine(index, printer_name, nozzle_mm, strict=bool(printer_name))
+                configured = presets.get("machine")
+                wanted_printer = printer_name or (_printer_of(configured) if configured else None)
+                machine = select_machine(index, wanted_printer, nozzle_mm, strict=bool(wanted_printer))
             process = presets.get("process")
             if process and index.has(process):
                 try:
@@ -1485,8 +1496,8 @@ def slice_model(
                         process = None
                     elif isinstance(cp, str) and cp and cp != machine:
                         process = None
-                    proc_nozzle = re.search(r"(\d+(?:\.\d+)?)\s*nozzle", process.lower())
-                    if proc_nozzle and abs(float(proc_nozzle.group(1)) - nozzle_mm) > 1e-6:
+                    proc_nozzle = re.search(r"(\d+(?:\.\d+)?)\s*nozzle", (process or "").lower())
+                    if process and proc_nozzle and abs(float(proc_nozzle.group(1)) - nozzle_mm) > 1e-6:
                         process = None
                 except SlicerError:
                     process = None
@@ -1549,7 +1560,7 @@ def slice_model(
             if infill_pattern:
                 overrides["sparse_infill_pattern"] = str(infill_pattern)
             out_path.mkdir(parents=True, exist_ok=True)
-            _clean_generated_outputs(out_path)
+            clean_generated_outputs(out_path)
             stage = Path(tempfile.mkdtemp(prefix=".3dps-slice-", dir=str(out_path)))
             try:
                 res = _slice_bambu_family(
@@ -1593,7 +1604,7 @@ def slice_model(
             if infill_pct is not None:
                 overrides["sparse_infill_density"] = f"{float(infill_pct):g}%"
             out_path.mkdir(parents=True, exist_ok=True)
-            _clean_generated_outputs(out_path)
+            clean_generated_outputs(out_path)
             stage = Path(tempfile.mkdtemp(prefix=".3dps-slice-", dir=str(out_path)))
             try:
                 res = _slice_prusa(
@@ -1617,14 +1628,37 @@ def slice_model(
     except SlicerError as exc:
         return unavailable(str(exc))
     except Exception as exc:
-        return {
-            "backend": backend,
-            "backend_source": backend_source,
-            "failed": True,
-            "available": True,
-            "error": str(exc),
-            "warnings": [],
-        }
+        # A fault in this tool says nothing about the model.
+        return unavailable(f"internal error while slicing ({type(exc).__name__}: {exc})")
+
+
+def bed_exclusions(config: dict[str, Any], printer_name: str | None) -> list[list[tuple[float, float]]]:
+    """Areas of the configured printer's plate that must stay empty, from its machine preset."""
+    pinned = config.get("slicer") if isinstance(config.get("slicer"), dict) else {}
+    machine_name = (pinned.get("presets") or {}).get("machine")
+    if not machine_name or (printer_name and not _printer_matches(printer_name, machine_name)):
+        return []
+    try:
+        if normalize_backend(pinned.get("backend")) not in {"bambu-studio", "orcaslicer"}:
+            return []
+        info = get_slicer(pinned["backend"], config)
+        machine = ProfileIndex((info or {}).get("profile_roots") or []).resolve(machine_name)
+    except SlicerError:
+        return []
+
+    def points(raw: Any) -> list[tuple[float, float]]:
+        text = ",".join(str(v) for v in raw) if isinstance(raw, list) else str(raw or "")
+        return [(float(x), float(y)) for x, y in re.findall(r"(-?[\d.]+)x(-?[\d.]+)", text)]
+
+    area, blocked = points(machine.get("printable_area")), points(machine.get("bed_exclude_area"))
+    if not area or len(blocked) < 3:
+        return []
+    x0, y0 = min(p[0] for p in area), min(p[1] for p in area)
+    width, depth = (max(p[i] for p in blocked) - min(p[i] for p in blocked) for i in (0, 1))
+    bed_width, bed_depth = (max(p[i] for p in area) - min(p[i] for p in area) for i in (0, 1))
+    if width * depth > 0.25 * bed_width * bed_depth:
+        return []  # several zones in one list; their bounding box would block usable bed
+    return [[(x - x0, y - y0) for x, y in blocked]]
 
 
 def list_available_presets(backend: str, config: dict[str, Any] | None = None) -> dict[str, Any]:

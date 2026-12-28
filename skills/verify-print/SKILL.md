@@ -15,8 +15,10 @@ Verification itself does not edit a model. If the user asks for a redesign, a re
 Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
 
 ```bash
-<venv>/bin/3dps doctor
+<venv>/bin/3dps doctor --require 0.4.0
 ```
+
+If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
 
 - If the environment is missing → run `setup-3d-printing`. `doctor` reports `ok` (static engine usable) separately from `sliced_ready` (slicer + workshop configured).
 - If no slicer is configured → you can still verify statically (best verdict `PASS (static)`); `READY (sliced)` needs an installed slicer + validated presets. Never install another slicer automatically; ask first, and only install OrcaSlicer if no slicer exists and the user has no preference.
@@ -43,7 +45,10 @@ Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`)
 - Pass **all pieces of a split part in one command**. Each gets its own report without the budget, and `All pieces together` checks the budget against their sum (sliced only if every piece was sliced); relay both.
 - The terminal summary is the report: verdict, material, what changed since the last and first run, and what can be improved. Relay it in chat. **Do not write extra report, summary or notes files.**
 - Everything generated goes to `<file-dir>/3dps-output/<stem>/`, which ignores itself in git: one `report.json` and one picture `changes.jpg`/`.svg` (both overwritten each run), a small `history.npz` behind the picture, and, when sliced, `ready.3mf` + G-code. Avoid `--out`; a custom folder is not git-ignored. The input is never modified. If older `*.verify/` folders are present, tell the user they can be deleted, but do not delete them unasked.
-- Re-running verify removes stale generated slice artifacts first and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
+- Models other than STL use a folder with their suffix, such as `3dps-output/part.step/`.
+- Re-running verify removes stale generated slice artifacts first, also when the new run does not slice, and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
+- **Units**: STL, OBJ and PLY files carry none. The summary states the size it assumed; compare it with what the user expects and ask when it is not obvious. `SIZE-002` (under 10 mm) always needs that confirmation. Record the answer in `brief.size_mm`; never rescale on your own.
+- **No printer known** → the slice is skipped with "No printer is set". Ask which printer to use; do not pick one.
 - **Exit codes**: `0` READY/PASS, `1` CAUTION, `2` FAIL (or unreadable input). Use them for gating. **Read the summary even when the exit code is 1 or 2**; open `report.json` only for detail such as problem coordinates; a traceback-free exit 2 from bad input/brief creates no report.
 - `--json` prints the full report object (brief, verdict, findings, metrics, lint, slice, material report, coupon, calibration). `slice` includes `profiles_used`, `effective_settings` read back from G-code, requested settings, bed type and whole-job totals.
 - Less common input formats (STEP, 3MF with units, OBJ with UV seams, PLY) are normalized to mm and sliced/linted from the exact measured geometry; inch 3MF is converted (not read as mm).
@@ -53,7 +58,7 @@ Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`)
 Supports are **avoided by default**. If non-bridge overhangs exceed the limit:
 - supports not allowed → **FAIL** with redesign/orientation fix hints; offer to redesign or ask the user whether supports are acceptable. If the user already explicitly refused supports for this part, do not immediately push again — present redesign options first.
 - supports allowed → the slice enables supports (with the support threshold set from the overhang limit) and reports their material/time cost. **`SUP-001` is still a warning after a supported slice**, so a supported print stays `CAUTION — TEST FIRST` (not READY) until supports are removed or another acceptable path is agreed. State that explicitly.
-- True bridges (horizontal spans between opposing supports) are classified separately from cantilevers; short bridges within the guideline are reported without failing; bridges longer than the threshold warn (`SUP-003`). Cantilevered ceilings still require support.
+- True bridges (every part of the ceiling lies between two supporting walls; a cap around a post does not) are classified separately from cantilevers; short bridges within the guideline are reported without failing; bridges longer than the threshold warn (`SUP-003`). Cantilevered ceilings still require support.
 Never enable supports without the user's confirmation (`brief.supports_allowed = true`).
 
 ### Slicer backends
@@ -81,8 +86,11 @@ Never enable supports without the user's confirmation (`brief.supports_allowed =
 
 - Mesh: readable, watertight, consistent winding, bodies count (vs declared `bodies`), floating components, plausible units, bed fit/rotation, seated at Z=0, bed contact area.
 - Supports/overhangs: non-bridge overhang area beyond material/calibration limit (with 0.5° float tolerance so exact 45° chamfers pass), worst angle, estimated support footprint/grams; true bridges classified by opposing supports with span vs guideline; candidate orientations (deduplicated).
+- Floors and flat sections: thinner than the use-case wall minimum → `FLOOR-001` warning, below half of it → error. A thin floor can be fine when nothing loads it; ask the user rather than assuming.
+- Bed areas the printer keeps clear, read from the configured machine preset (`BED-006`).
+- Enclosure for large ABS/ASA/PA parts and all PC (`MAT-009`): ask the user, then save it with `3dps setup preferences --enclosure yes|no`.
 - Walls: inward ray-cast wall thickness vs nozzle and use-case floor, sampled from largest faces first and weighted by face area; spots listed; failed measurement caps at CAUTION.
-- Fits: declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
+- Fits (the tool never measures gaps in the model; when you have the source, check that it really uses `designed_mm`): declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
 - Material/use case: material recommendation, UV/outdoor and hot/dishwasher service-temperature limits, wet/chemical notes, impact/brittleness for rough use, load-direction vs layer lines. Unknown load direction (`LOAD-002`), or `mechanical-load` with no load declared (`LOAD-003`), caps at CAUTION: ask the user, do not guess to clear it.
 - **printlint** cross-check (MIT v0.7.0): independent evidence; extra findings are included, duplicates collapsed; a printlint execution error is reported (`LINT-ERR`) and caps at CAUTION rather than looking clean.
 - **Material-saving pass**: heuristic grams (part + supports + purge + coupon) and time, plus **sliced measured** per-copy grams/time and whole-job totals (`per-copy × quantity + coupon`); budgets checked against the **same job scope** (`max_material_g`, `max_time_min`, `max_cost` with `material_cost_per_g` or config `defaults.price_per_g`). Unmeasured budgets or missing price are warnings (CAUTION), never silent passes. Savings tips never go below the use-case floors (e.g. no lowering infill below the preset floor). Present trade-offs, never silently weaken the part.
@@ -115,7 +123,7 @@ Coupon material counts toward the budget trade-off; mention it. When slicing is 
 `Can be improved (mode: …)` lists every open issue and saving. The mode is the user's setup choice; anything they say in this conversation overrides it. If `doctor` shows `improvement_mode` as not chosen, ask once and save it with `3dps setup preferences --improvements ask|auto`.
 
 - **ask**: show the numbered list with expected savings, let the user pick, then apply only those.
-- **auto**: apply items tagged `auto` in the parametric source, re-export and re-verify, for at most 3 rounds. Stop earlier if a round brings no gain. Then present items tagged `ask user`.
+- **auto**: apply items tagged `auto` in the parametric source, re-export and re-verify, for at most 3 rounds. Support fixes are never `auto`, even when a redesign would solve them. Stop earlier if a round brings no gain. Then present items tagged `ask user`.
 - Items tagged `ask user` need a decision in both modes: supports, material, fits, budgets, fewer walls, removing features, hollowing, splitting, and reorienting a loaded part.
 - With only a mesh and no source, propose the fixes; do not edit the mesh to pass checks.
 

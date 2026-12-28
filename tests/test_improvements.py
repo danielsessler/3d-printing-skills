@@ -105,7 +105,7 @@ def test_auto_mode_still_asks_for_user_decisions(fixtures):
     report = _verify(fixtures["overhang_t"], max_material_g=0.5, clearances=[{"name": "lid", "kind": "snug"}])
     assert all(i["needs_user"] for i in build_improvements(report, "ask"))
     auto = {i["id"]: i for i in build_improvements(report, "auto")}
-    assert auto["SUP-002"]["needs_user"] is False and auto["SUP-002"]["saves_g"] > 0
+    assert auto["SUP-002"]["needs_user"] and auto["SUP-002"]["saves_g"] > 0
     assert auto["BUD-001"]["needs_user"] and auto["FIT-0"]["needs_user"] and auto["SAVE-WALLS"]["needs_user"]
     report["brief"]["load"] = "static"
     assert {i["id"]: i for i in build_improvements(report, "auto")}["SUP-002"]["needs_user"]

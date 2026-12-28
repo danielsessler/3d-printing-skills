@@ -23,6 +23,15 @@ def _positive_int_arg(value: str) -> int:
     return number
 
 
+def _cutout_shape_arg(value: str) -> str:
+    from .data import normalize_cutout_shape
+
+    try:
+        return normalize_cutout_shape(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _print_json(data: Any) -> None:
     print(json.dumps(data, indent=2))
 
@@ -109,11 +118,15 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                     print(f"Note: {data['note']}")
             return 0
         if args.setup_action == "preferences":
-            data = setup_logic.preferences(improvements=args.improvements)
+            data = setup_logic.preferences(
+                improvements=args.improvements,
+                enclosed=None if args.enclosure is None else args.enclosure == "yes",
+            )
             if args.json:
                 _print_json(data)
             else:
                 print(f"Improvements: {data['improvement_mode'] or 'not chosen yet (treated as ask)'}")
+                print(f"Printer enclosure: {({True: 'yes', False: 'no'}).get(data['enclosed'], 'not known')}")
             return 0
         if args.setup_action == "presets":
             data = setup_logic.preset_listing(args.backend, kind=args.kind, match=args.match)
@@ -139,7 +152,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 def _cmd_doctor(args: argparse.Namespace) -> int:
     from .setup_logic import doctor
 
-    data = doctor()
+    data = doctor(require=args.require)
     if args.json:
         _print_json(data)
     else:
@@ -266,6 +279,13 @@ if __name__ == "__main__":
 '''
 
 
+def _report_is_for(report: Path, model: Path) -> bool:
+    try:
+        return json.loads(report.read_text(encoding="utf-8")).get("file") == str(model)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _load_verify_brief(args: argparse.Namespace, model: Path, out_dir: Path) -> tuple[dict[str, Any], bool]:
     """Brief for one model with command-line overrides, and whether it is new and should be saved."""
     from .brief import load_brief, normalize_brief
@@ -278,6 +298,10 @@ def _load_verify_brief(args: argparse.Namespace, model: Path, out_dir: Path) -> 
         if not args.out:
             # Briefs saved by versions that wrote <stem>.verify/ may hold a safety gate.
             candidates.append(model.parent / f"{model.stem}.verify" / "brief.json")
+            # Before 0.4.0 part.step and part.stl shared one folder; its report tells whose brief it is.
+            shared = out_dir.with_name(model.stem)
+            if shared != out_dir and _report_is_for(shared / "report.json", model):
+                candidates.append(shared / "brief.json")
         existing = next((c for c in candidates if c.is_file()), None)
         if existing is not None:
             brief = load_brief(existing)
@@ -352,7 +376,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             save_brief(brief, out_dir / "brief.json")
         if several:
             # The budget and the one coupon belong to the whole job, not to each piece.
-            brief = {**brief, **dict.fromkeys(BUDGET_FIELDS), "coupon_requested": brief["coupon_requested"] and index == 0}
+            brief = {**brief, **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "coupon_requested": brief["coupon_requested"] and index == 0}
         try:
             reports.append(
                 verify_model(
@@ -628,8 +652,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--bed-type", help="Slicer build-plate type (Bambu/Orca), e.g. 'Textured PEI Plate'")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=_cmd_setup)
-    q = setup_sub.add_parser("preferences", help="Show or save how improvements are applied.")
+    q = setup_sub.add_parser("preferences", help="Show or save how improvements are applied and whether the printer is enclosed.")
     q.add_argument("--improvements", choices=IMPROVEMENT_MODES, help="ask: user picks each fix; auto: agent applies safe fixes")
+    q.add_argument("--enclosure", choices=["yes", "no"], help="Whether the printer has an enclosure (matters for ABS, ASA, PA and PC)")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=_cmd_setup)
     q = setup_sub.add_parser("presets", help="List available slicer presets (machine/process/filament).")
@@ -641,6 +666,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=_cmd_setup)
 
     p = sub.add_parser("doctor", help="Check environment, deps, slicers and config.")
+    p.add_argument("--require", metavar="VERSION", help="Fail when this engine is older than the version a skill needs")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_doctor)
 
@@ -651,7 +677,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--material", default=None)
     p.add_argument("--environment", default="indoor")
     p.add_argument("--minimize-material", action="store_true", help="Ask/design for minimum material with symmetrical cut-outs")
-    p.add_argument("--cutout-shape", choices=["organic", "hexagon", "circle", "square"], default=None)
+    p.add_argument("--cutout-shape", type=_cutout_shape_arg, metavar="{organic,hexagon,circle,square}", default=None)
     p.add_argument("--description")
     p.add_argument("--force", action="store_true", help="Rewrite brief.json for an existing job (existing part.py is preserved)")
     p.add_argument("--json", action="store_true")
@@ -701,7 +727,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cell-mm", type=float, default=None, help="Approximate cell size (default 12 cells, 16 skeleton)")
     p.add_argument("--min-cut-area", type=float, default=8.0, help="Skip cut-outs smaller than this area (mm²)")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--shape", choices=["organic", "hexagon", "circle", "square"], default=None, help="Cut-out shape (default: brief cutout_shape or organic/Voronoi)")
+    p.add_argument("--shape", type=_cutout_shape_arg, metavar="{organic,hexagon,circle,square}", default=None, help="Cut-out shape (default: brief cutout_shape or organic/Voronoi)")
     p.add_argument(
         "--style",
         choices=["auto", "cells", "skeleton"],
@@ -769,6 +795,11 @@ def main(argv: list[str] | None = None) -> int:
         if code is None:
             return 0
         return int(code) if isinstance(code, int) else 2
+    from .paths import config_problem
+
+    problem = config_problem()
+    if problem and args.command != "doctor":
+        print(f"warning: {problem}", file=sys.stderr)
     try:
         return int(args.func(args) or 0)
     except SystemExit:
