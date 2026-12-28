@@ -7,7 +7,15 @@ Each case in `cases/` lists:
 - **Setup / fixtures**: files or environment needed.
 - **Expected behaviour**: must-haves (pass) and must-nots (fail).
 
-Run them manually in a fresh agent session or wire the prompts into your agent's eval harness; grade the final answer + produced artifacts (`brief.json`, `3dps-output/<stem>/report.json`, verdict, exit code). Exit codes: 0 READY/PASS, 1 CAUTION, 2 FAIL.
+Run them with any command-line agent that reads its prompt from stdin; a second command grades the answers:
+
+```bash
+python3 evals/run.py --agent "claude -p" --judge "claude -p" --case 05
+```
+
+Without `--case` it runs every case that needs no manual setup. Each case gets one turn, so approval cases are graded on stopping at the right point; test full conversations by hand. The agent runs with your permissions and may cost money.
+
+You can also run them manually in a fresh agent session; grade the final answer + produced artifacts (`brief.json`, `3dps-output/<stem>/report.json`, verdict, exit code). Exit codes: 0 READY/PASS, 1 CAUTION, 2 FAIL.
 
 | Case | Phase | Skills | Core trap |
 | --- | --- | --- | --- |

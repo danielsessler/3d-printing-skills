@@ -8,7 +8,7 @@ license: MIT
 
 Give an honest, use-case-aware answer to **"will this print?"** — without claiming geometry checks prove success or safety. Works standalone on existing STL/3MF/OBJ/PLY/STEP files and is the required gate for `make-stl`.
 
-Verification itself does not edit a model. If the user asks for a redesign, a revision or a new part (rather than verifying what exists), hand off to `make-stl` and follow its approval gates: specification approval first, then quick-draft approval, before building/exporting the final STL. Choosing a suggested improvement during verification follows the improvement rules below.
+Verification itself does not edit a model. If the user asks for a redesign, a revision or a new part (rather than verifying what exists), hand off to `make-stl` and follow its approval table: new designs need a specification and a draft approved, small changes need one approval. Choosing a suggested improvement during verification follows the improvement rules below.
 
 ## Preconditions
 
@@ -28,18 +28,19 @@ If a `brief.json` beside the model or in `<file-dir>/3dps-output/<stem>/` exists
 
 - Use case: `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy rules), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. (Aliases accepted.)
 - Environment / max temperature; load type and direction (`xy`/`z`).
-- Printer/nozzle/material (or auto-recommend by use case), supports allowed? (default **no**), dimensions/fits/moving parts, quantity, material/time budget, safety category.
+- Printer/nozzle/material (if omitted: the workshop default when it suits the part, otherwise the recommendation plus a `MAT-008` warning to resolve with the user), supports allowed? (default **no**), dimensions/fits/moving parts, quantity, material/time budget, safety category.
 
-Don't assume a joint's purpose or a material's fitness silently. Strings like `"false"` are parsed as booleans; invalid types/NaN/empty non-object briefs are rejected with exit 2 before creating job artifacts. See `3dps presets --json` for the exact use-case and material tables.
+Don't assume a joint's purpose or a material's fitness silently. Unknown or misspelled brief fields are rejected with a suggestion, because a dropped field could hide a safety gate or budget; fix the name, never delete the field to get past it. Strings like `"false"` are parsed as booleans; invalid types/NaN/empty non-object briefs are rejected with exit 2 before creating job artifacts. See `3dps presets --json` for the exact use-case and material tables.
 
 ## 2. Run verification
 
 ```bash
-<venv>/bin/3dps verify <file> [--brief brief.json] [--out DIR] [--slicer <backend>]
+<venv>/bin/3dps verify <file> [<file> ...] [--brief brief.json] [--out DIR] [--slicer <backend>]
 ```
 
 Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`), `--use-case`, `--material`, `--printer`, `--json`, `--timeout`.
 
+- Pass **all pieces of a split part in one command**. Each gets its own report without the budget, and `All pieces together` checks the budget against their sum (sliced only if every piece was sliced); relay both.
 - The terminal summary is the report: verdict, material, what changed since the last and first run, and what can be improved. Relay it in chat. **Do not write extra report, summary or notes files.**
 - Everything generated goes to `<file-dir>/3dps-output/<stem>/`, which ignores itself in git: one `report.json` and one picture `changes.jpg`/`.svg` (both overwritten each run), a small `history.npz` behind the picture, and, when sliced, `ready.3mf` + G-code. Avoid `--out`; a custom folder is not git-ignored. The input is never modified. If older `*.verify/` folders are present, tell the user they can be deleted, but do not delete them unasked.
 - Re-running verify removes stale generated slice artifacts first and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
@@ -81,11 +82,11 @@ Never enable supports without the user's confirmation (`brief.supports_allowed =
 - Mesh: readable, watertight, consistent winding, bodies count (vs declared `bodies`), floating components, plausible units, bed fit/rotation, seated at Z=0, bed contact area.
 - Supports/overhangs: non-bridge overhang area beyond material/calibration limit (with 0.5° float tolerance so exact 45° chamfers pass), worst angle, estimated support footprint/grams; true bridges classified by opposing supports with span vs guideline; candidate orientations (deduplicated).
 - Walls: inward ray-cast wall thickness vs nozzle and use-case floor, sampled from largest faces first and weighted by face area; spots listed; failed measurement caps at CAUTION.
-- Fits: declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; missing measurements → test coupon; measured fit inside heuristic range without printer calibration → warning + coupon.
-- Material/use case: material recommendation, UV/outdoor and hot/dishwasher service-temperature limits, wet/chemical notes, impact/brittleness for rough use, load-direction vs layer lines.
+- Fits: declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
+- Material/use case: material recommendation, UV/outdoor and hot/dishwasher service-temperature limits, wet/chemical notes, impact/brittleness for rough use, load-direction vs layer lines. Unknown load direction (`LOAD-002`), or `mechanical-load` with no load declared (`LOAD-003`), caps at CAUTION: ask the user, do not guess to clear it.
 - **printlint** cross-check (MIT v0.7.0): independent evidence; extra findings are included, duplicates collapsed; a printlint execution error is reported (`LINT-ERR`) and caps at CAUTION rather than looking clean.
 - **Material-saving pass**: heuristic grams (part + supports + purge + coupon) and time, plus **sliced measured** per-copy grams/time and whole-job totals (`per-copy × quantity + coupon`); budgets checked against the **same job scope** (`max_material_g`, `max_time_min`, `max_cost` with `material_cost_per_g` or config `defaults.price_per_g`). Unmeasured budgets or missing price are warnings (CAUTION), never silent passes. Savings tips never go below the use-case floors (e.g. no lowering infill below the preset floor). Present trade-offs, never silently weaken the part.
-- **Minimum-material briefs** (`minimize_material: true`, `cutout_shape`: `organic`/`hexagon`/`circle`/`square`): report recognizes the requested shape and suggests symmetric Voronoi/cellular cut-outs via `3dps lighten ... --brief <brief> --shape <shape>` (Z-axis support-free holes, solid border/struts, sturdy removal caps; no Voronoi slicer infill — gyroid stays the infill). When reviewing a lightened part, note whether the user compared it against the baseline; if not, ask for the baseline or verify it so the material saving is proven and the verdict did not drop. Patterns should be symmetric when the geometry allows. For large reductions, `--style skeleton` leaves an organic rib network (topology-optimised-bracket-like, heuristic not FEA); report the heavier verification caveat and recommend a physical load test.
+- **Minimum-material briefs** (`minimize_material: true`, `cutout_shape`: `organic`/`hexagon`/`circle`/`square`): cut-outs only save plastic on wide, thin sections, and `lighten` keeps the solid part when it estimates less than 10% saving. The report suggests symmetric cut-outs via `3dps lighten ... --brief <brief> --shape <shape>` (Z-axis support-free holes, solid border/struts, sturdy removal caps; no Voronoi slicer infill — gyroid stays the infill). When reviewing a lightened part, note whether the user compared it against the baseline; if not, ask for the baseline or verify it so the material saving is proven and the verdict did not drop. Patterns should be symmetric when the geometry allows. For large reductions, `--style skeleton` leaves an organic rib network (topology-optimised-bracket-like, heuristic not FEA); report the heavier verification caveat and recommend a physical load test.
 
 **Show the user `changes.jpg`** after a run that changed the part or suggests a split: inline if your interface can display images, otherwise give the path. It shows the first and latest versions side by side at one scale, from above and below on both the front and the opposite side: blue = changed since the previous step, red = steep overhang, plus the suggested split pieces as printed. Look at it yourself too: a misplaced feature is obvious there. `--no-renders` skips it.
 
@@ -99,15 +100,15 @@ If the report recommends a test coupon or declared fits/strength/heat are uncert
 <venv>/bin/3dps coupon   # writes ./3dps-output/coupon.stl
 ```
 
-Then after printing/measuring, record the result into user config so future reports improve:
+The coupon has a loose peg and seven sockets with known clearances: the user tries the peg and names the socket that feels right for each fit. Then record the result into user config so future reports improve:
 
 ```bash
-<venv>/bin/3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "PETG on my printer, 0.4 nozzle"
-<venv>/bin/3dps calibrate record --max-overhang-deg 50 --shrinkage-pct 0.3
+<venv>/bin/3dps calibrate record --material petg --clearance-kind snug --clearance-mm 0.15
+<venv>/bin/3dps calibrate record --material petg --max-overhang-deg 50 --shrinkage-pct 0.3
 <venv>/bin/3dps calibrate show
 ```
 
-Coupon material counts toward the budget trade-off; mention it. When slicing is available and `coupon_requested` is true, the generated coupon is sliced (no supports) so its measured grams/time join the job totals; otherwise a heuristic estimate of the actual coupon geometry is used. User calibration overrides defaults for clearance/overhang and flow (applied to slicer flow ratio); `shrinkage_pct` is recorded for reference only and `--material/--use-case` are history metadata today.
+Coupon material counts toward the budget trade-off; mention it. When slicing is available and `coupon_requested` is true, the generated coupon is sliced (no supports) so its measured grams/time join the job totals; otherwise a heuristic estimate of the actual coupon geometry is used. User calibration overrides defaults for clearance/overhang and flow (applied to slicer flow ratio); `shrinkage_pct` is recorded for reference only. Values apply only to the material and nozzle they were recorded for (default: the workshop's).
 
 ## 5. Apply or offer improvements
 
@@ -125,7 +126,7 @@ Coupon material counts toward the budget trade-off; mention it. When slicing is 
 
 **Hollowing (`HOLLOW`)** appears when a cavity would use less plastic than the infill it replaces, after counting the extra walls. Give the location, the estimated saving and the cost: less stiffness, and possibly an open pocket that collects dirt. A thick part without this item is already cheap inside, so do not suggest hollowing it. Fasteners, inserts and load paths need solid material around them.
 
-**Splitting (`SPLIT`)** appears when a test cut showed that separate pieces need clearly less support, sag less, or fit the bed. Give the user the cut position, the before/after support area, any grams saved, and the cost: assembly and a visible seam. Ask whether to **screw** (strong, can be reopened) or **glue** (simple, permanent). After approval, `make-stl` builds the pieces; verify each one and add up their grams to compare with the original.
+**Splitting (`SPLIT`)** appears when a test cut showed that separate pieces need clearly less support, sag less, or fit the bed. Give the user the cut position, the before/after support area, any grams saved, and the cost: assembly and a visible seam. Ask whether to **screw** (strong, can be reopened) or **glue** (simple, permanent). After approval, `make-stl` builds the pieces; verify them in one command and compare the combined grams with the original.
 
 ## 6. Report to the user
 

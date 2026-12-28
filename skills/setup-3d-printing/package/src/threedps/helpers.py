@@ -75,9 +75,9 @@ def _translate(shape, x: float = 0.0, y: float = 0.0, z: float = 0.0):
 
 def at(shape, x: float = 0.0, y: float = 0.0, z: float = 0.0):
     """Translate a shape (wrapper around build123d.Pos)."""
-    x = _number(x, "x", allow_zero=True)
-    y = _number(y, "y", allow_zero=True)
-    z = _number(z, "z", allow_zero=True)
+    x = _number(x, "x", positive=False)
+    y = _number(y, "y", positive=False)
+    z = _number(z, "z", positive=False)
     return _translate(shape, x, y, z)
 
 
@@ -92,10 +92,10 @@ def hole(part, diameter: float, x: float, y: float, *, depth: float | None = Non
     diameter = _number(diameter, "diameter")
     bbox = part.bounding_box()
     zmin, zmax = float(bbox.min.Z), float(bbox.max.Z)
-    x = _number(x, "x", allow_zero=True)
-    y = _number(y, "y", allow_zero=True)
+    x = _number(x, "x", positive=False)
+    y = _number(y, "y", positive=False)
     if z is not None:
-        z = _number(z, "z", allow_zero=True)
+        z = _number(z, "z", positive=False)
     if depth is not None:
         depth = _number(depth, "depth")
     if z is None and depth is None:
@@ -136,8 +136,8 @@ def teardrop_hole(
     x,y locate the hole axis in plan; z is the axis height (defaults to mid-height).
     """
     diameter = _number(diameter, "diameter")
-    x = _number(x, "x", allow_zero=True)
-    y = _number(y, "y", allow_zero=True)
+    x = _number(x, "x", positive=False)
+    y = _number(y, "y", positive=False)
     axis_low = str(axis).lower()
     if axis_low not in {"x", "y"}:
         raise ValueError("axis must be 'x' or 'y'")
@@ -147,7 +147,7 @@ def teardrop_hole(
     if z is None:
         z = (zmin + zmax) / 2.0
     else:
-        z = _number(z, "z", allow_zero=True)
+        z = _number(z, "z", positive=False)
     r = diameter / 2.0
     roof = r * (2.0 ** 0.5)
     q = r / (2.0 ** 0.5)
@@ -248,7 +248,10 @@ def bracket_plate(length: float, width: float, thickness: float, *, hole_d: floa
 
 
 def l_bracket(length: float, height: float, width: float, thickness: float, *, hole_d: float = 3.4, two_holes: bool = True):
-    """Simple L-bracket with one or two holes in each leg."""
+    """L-bracket that prints base-down without supports.
+
+    The base gets one or two round holes, the upright one teardrop hole.
+    """
     length = _number(length, "length")
     height = _number(height, "height")
     width = _number(width, "width")
@@ -259,7 +262,6 @@ def l_bracket(length: float, height: float, width: float, thickness: float, *, h
     radius = hole_d / 2.0
     if not (radius < width - radius and radius < length - radius and radius < height):
         raise ValueError("hole diameter does not fit the L-bracket dimensions")
-    b = _b123d()
     base = box(length, width, thickness)
     upright = box(thickness, width, height - thickness * 0.8)
     upright = _translate(upright, 0, 0, thickness * 0.8)
@@ -272,13 +274,10 @@ def l_bracket(length: float, height: float, width: float, thickness: float, *, h
         part = hole(part, hole_d, x, width / 2.0)
     zs = [thickness + (height - thickness) / 2.0] if two_holes else [thickness + (height - thickness) * 0.6]
     for z in zs:
-        if not (radius < z < height - radius):
+        # The teardrop roof peaks at radius * sqrt(2) above the hole centre.
+        if not (thickness + radius <= z < height - radius * 2.0**0.5):
             raise ValueError("hole position does not fit the upright leg")
-        # Hole through the upright's thickness along X, centred on its width.
-        cutter = b.Cylinder(radius, thickness + 4.0, align=(b.Align.CENTER, b.Align.CENTER, b.Align.CENTER))
-        cutter = cutter.rotate(b.Axis.Y, 90)
-        cutter = _translate(cutter, thickness / 2.0, width / 2.0, z)
-        part = part - cutter
+        part = teardrop_hole(part, hole_d, thickness / 2.0, width / 2.0, z=z, axis="x")
     return part
 
 

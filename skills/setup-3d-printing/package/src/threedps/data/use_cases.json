@@ -76,7 +76,7 @@
       "impact_tolerance": "high",
       "safety_gate": false,
       "efficiency_priority": "strength_per_gram",
-      "notes": "Sturdiness wins over material shaving. Use impact-tolerant material (PETG/ASA), >=1.6 mm walls / 3-4 perimeters, >=25% infill, chamfer thin protrusions, and orient so impact/load runs along layers, not across them. If the part must also be washed/cleanable, add the hygiene note to the brief."
+      "notes": "Sturdiness wins over material shaving. Use impact-tolerant material (PETG/ASA), >=1.6 mm walls / 3-4 perimeters, >=25% infill, chamfer thin protrusions, and orient so impact/load runs along layers, not across them. If the part must also be washed/cleanable, record that in brief.assumptions."
     },
     "outdoor": {
       "description": "Parts living outside or in direct sun/rain/temperature swings.",

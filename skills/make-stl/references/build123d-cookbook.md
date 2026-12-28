@@ -37,7 +37,7 @@ Run `<venv>/bin/python part.py`, then `<venv>/bin/3dps verify part.stl --brief b
 | `tray(inner_x, inner_y, inner_z, wall=2, floor=1.5, lip=0)` | Open-top box, outer bottom Z=0; a `lip>0` fuses into one watertight solid |
 | `tray_lid(inner_x, inner_y, wall=2, thickness=2, clearance=0.25, lip_height=3, tray_wall=2)` | Print-oriented slip lid; flip after printing to fit `tray()` |
 | `bracket_plate(length, width, thickness, hole_d=3.4, holes=None)` | Flat plate with corner holes |
-| `l_bracket(length, height, width, thickness, hole_d=3.4, two_holes=True)` | L-bracket with holes in both legs |
+| `l_bracket(length, height, width, thickness, hole_d=3.4, two_holes=True)` | L-bracket, printed base-down without supports: one or two round holes in the base, one teardrop hole in the upright |
 | `at(shape, x, y, z)` | Translate shape |
 | `seat(shape)` | Drop lowest point to Z=0, XY min to 0 |
 | `bounding_box_mm(shape)` | min/max/size dict |
@@ -97,11 +97,13 @@ if __name__ == "__main__":
         strut_mm=2.8,             # skeleton: >=2.8 mm; keep sturdy
         margin_mm=3.0,
         cell_mm=12.0,             # skeleton default 16 mm
+        perimeters=3,             # print settings of the use case, for the net-saving check
+        infill_pct=15,
     )
     print(info["removed_fraction"], info["cutouts_applied"], info["symmetry_axes"])
 ```
 
-Or from the shell: `<venv>/bin/3dps lighten base.stl -o light.stl --brief brief.json --shape organic --symmetry auto` (use-case-derived sturdy defaults when `--brief` is passed). For a much lighter, topology-like organic rib network, add `--style skeleton --target-reduction 0.50 --cell-mm 16` (heuristic only — not FEA topology optimization; verify baseline + lightened and load-test structural parts). Verify **both** `base.stl` and `part.stl`; keep the lightened version only if material/time improves without lowering the verdict. The helper cuts only watertight solids, preserves a solid border/struts, refuses to overwrite the input and keeps Z cut-outs support-free by default. It does not understand semantic keep-outs (fits, bosses, threads) — inspect and reduce cut-outs where needed.
+Or from the shell: `<venv>/bin/3dps lighten base.stl -o light.stl --brief brief.json --shape organic --symmetry auto` (use-case-derived sturdy defaults when `--brief` is passed). For a much lighter, topology-like organic rib network, add `--style skeleton --target-reduction 0.50 --cell-mm 16` (heuristic only — not FEA topology optimization; verify baseline + lightened and load-test structural parts). It writes the solid part unchanged when it estimates less than 10% plastic saved, which is usual for thick parts; in `part.py`, pass the use case's `perimeters` and `infill_pct` so the estimate matches. Verify **both** `base.stl` and `part.stl`; keep the lightened version only if material/time improves without lowering the verdict. The helper cuts only watertight solids, preserves a solid border/struts, refuses to overwrite the input and keeps Z cut-outs support-free by default. It does not understand semantic keep-outs (fits, bosses, threads) — inspect and reduce cut-outs where needed.
 
 
 ## Common patterns

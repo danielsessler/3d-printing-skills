@@ -17,7 +17,7 @@ The source of truth is `3dps presets --json` (data in the `3dps` package: `mater
 
 `supports_policy`: `avoid` = supports not allowed by default (redesign); `conditional` = supports only if geometry demands and the user confirms. Supports enabled in a brief still produce a `SUP-001` warning after slicing, so supported prints stay `CAUTION — TEST FIRST` unless supports are removed. `safety_gate` = verdict capped at CAUTION and never certified.
 
-**"Dirty"** means rough, abusive or grimy use (workshop jigs, garage/outdoor fixtures, repeatedly knocked/handled parts): sturdiness wins over material shaving — impact-tolerant material, ≥1.6 mm walls / 3–4 perimeters, ≥25% infill, load/impact along layers, avoid thin protrusions, chamfer edges. If the part must also be cleaned/washed, add that to the brief notes; material choice may need to change (e.g. dishwasher heat limits).
+**"Dirty"** means rough, abusive or grimy use (workshop jigs, garage/outdoor fixtures, repeatedly knocked/handled parts): sturdiness wins over material shaving — impact-tolerant material, ≥1.6 mm walls / 3–4 perimeters, ≥25% infill, load/impact along layers, avoid thin protrusions, chamfer edges. If the part must also be cleaned/washed, add that to `brief.assumptions`; material choice may need to change (e.g. dishwasher heat limits).
 
 ## Material properties (typical)
 
@@ -32,10 +32,11 @@ The source of truth is `3dps presets --json` (data in the `3dps` package: `mater
 | `pc` | 1.20 | ~115 °C (110–130) | med-low | high / high, stiff | required | Very tough/heat-resistant; high temps, warps, chamber; advisory in v1 |
 
 Environment heuristics used by verify:
-- `outdoor` or `hot` (or preset `requires_uv_resistance`): PLA (and ABS's low-medium UV) → error; ASA is the best common choice, PETG tolerable for milder exposure.
+- `outdoor` (or preset `requires_uv_resistance`): PLA and ABS → error, PC → warning; ASA is the best common choice, PETG tolerable for milder exposure.
 - `max_service_temp_c`: above the material's typical heat deflection → error; within 10 °C → warning + test coupon.
 - High-impact use case + brittle material (PLA) → warning; prefer PETG/ASA.
-- Load declared along Z → warning (weakest layer direction), test coupon recommended.
+- Load declared along Z or with unknown direction → warning, test coupon recommended; `mechanical-load` without a declared load → warning.
+- No material in the brief: the workshop default if it suits the use case and environment, otherwise the first preferred material that does, with a warning.
 
 ## Safety gates
 

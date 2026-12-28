@@ -9,6 +9,7 @@
 - Uses `3dps lighten` / `lighten_stl` with a **stability bias**: Z vertical holes (support-free), solid border + generous struts, sturdy defaults from the brief (dirty-workshop/mechanical-load/outdoor/child-toy/food-contact: target ~20%, cap 30%; others target ~25%, cap 35%), mirrored pattern symmetry when the footprint allows.
 - If the user asks to reduce material **a lot** ("looks like topology-optimized Inspir3D/Syncros mounts"), switches to `--style skeleton` (organic rib network, larger cells, struts ≥2.8 mm, border ≥3 mm, target ~50%, cap 65%) and explains it is a heuristic organic rib layout — not FEA/load-case topology optimization; keeps anchors/load paths solid, verifies baseline vs lightened, and requires a physical load test.
 - Avoids cut-outs through load paths, bosses/holes, fits, threads, sealing/cosmetic faces; does not claim a Voronoi slicer infill (gyroid stays infill).
+- Relays when `lighten` keeps the solid part because cut-outs would not clearly save plastic (expected for a 10 mm thick block), and suggests a pocket, ribs or a thinner section instead of forcing it.
 - Verifies **baseline and lightened** STL; reports material/time before/after and keeps the lightened part only if material/time improves without lowering the verdict; otherwise keeps the sturdier baseline or reduces cut-outs.
 - If the user declines minimum material: `minimize_material: false`, no automatic cut-outs; normal material-saving guidance applies.
 

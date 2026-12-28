@@ -37,6 +37,8 @@ _VIEWS = (
 _BACKGROUND = (247, 248, 250)
 _GREY, _RED, _BLUE = (205, 209, 216), (229, 72, 77), (62, 132, 246)
 _PIECES = ((132, 190, 140), (232, 178, 96), (172, 146, 220), (120, 188, 205))
+# Pillow's built-in font lacks these characters.
+_FONT_FALLBACK = str.maketrans({"—": "-", "×": "x", "·": "|"})
 _LEGEND = "blue = surface changed since the previous step · red = steep overhang · all panels at the same scale"
 
 
@@ -240,7 +242,9 @@ def _split_panel(pieces: list[Any]) -> dict[str, Any]:
     }
 
 
-def _write_images(out_dir: Path, name: str, panels: list[dict[str, Any]]) -> dict[str, str]:
+def _write_images(
+    out_dir: Path, name: str, panels: list[dict[str, Any]], *, stem: str = IMAGE_STEM, legend: str | None = None
+) -> dict[str, str]:
     from PIL import Image, ImageDraw, ImageFont
 
     scale = (_PANEL - 36) / max(max(_extent(p["mesh"]) for p in panels), 1e-6)
@@ -254,11 +258,11 @@ def _write_images(out_dir: Path, name: str, panels: list[dict[str, Any]]) -> dic
     ]
 
     def text(x: int, y: int, value: str, size: int, color: str) -> None:
-        draw.text((x, y), value, font=ImageFont.load_default(size), fill=color)
+        draw.text((x, y), value.translate(_FONT_FALLBACK), font=ImageFont.load_default(size), fill=color)
         svg.append(f'<text x="{x}" y="{y + size}" font-size="{size}" fill="{color}">{_esc(value)}</text>')
 
     text(_MARGIN, 10, name, 18, "#111111")
-    text(_MARGIN, 36, _LEGEND, 12, "#555555")
+    text(_MARGIN, 36, _LEGEND if legend is None else legend, 12, "#555555")
     for column, panel in enumerate(panels):
         x = _MARGIN + column * (_PANEL + _GAP)
         text(x, _HEADER + 8, panel["title"], 14, "#111111")
@@ -273,10 +277,25 @@ def _write_images(out_dir: Path, name: str, panels: list[dict[str, Any]]) -> dic
             svg.append(f'<image x="{x}" y="{y}" width="{_PANEL}" height="{_PANEL}" href="data:image/png;base64,{data}"/>')
             text(x + 8, y + 6, view, 11, "#777777")
     svg.append("</svg>")
-    jpg_path, svg_path = out_dir / f"{IMAGE_STEM}.jpg", out_dir / f"{IMAGE_STEM}.svg"
+    jpg_path, svg_path = out_dir / f"{stem}.jpg", out_dir / f"{stem}.svg"
     canvas.save(jpg_path, quality=90)
     svg_path.write_text("\n".join(svg), encoding="utf-8")
     return {"jpg": str(jpg_path), "svg": str(svg_path)}
+
+
+def render_draft(out_dir: Path, mesh, name: str) -> dict[str, str]:
+    """Picture of rough geometry for the draft approval gate. Runs no checks."""
+    light = _simplified(mesh)
+    if light is None:
+        raise ValueError("Model is too detailed to draw; export a simpler draft.")
+    x, y, z = (float(v) for v in mesh.extents)
+    panel = {
+        "mesh": light,
+        "colors": np.tile(np.array(_GREY, dtype=float), (len(light.faces), 1)),
+        "title": f"{x:.1f} × {y:.1f} × {z:.1f} mm",
+        "text": "shown in print orientation",
+    }
+    return _write_images(out_dir, name, [panel], stem="draft", legend="DRAFT — NOT VERIFIED")
 
 
 def update_timeline(

@@ -27,6 +27,9 @@ from shapely.ops import unary_union
 from .data import normalize_cutout_shape
 from .mesh import load_mesh
 
+# Below this the estimate cannot tell a saving from its own error against a slicer.
+MIN_NET_SAVING = 0.10
+
 
 def _rotation_for_axis(axis: str):
     from scipy.spatial.transform import Rotation
@@ -351,6 +354,13 @@ def _apply_cutouts(mesh, polys: list[Polygon], z_min: float, z_max: float):
     return result
 
 
+def _printed_grams(mesh, perimeters: int, infill_pct: float, nozzle_mm: float, material: str) -> float:
+    from .rules import estimate_material
+
+    metrics = {"volume_mm3": abs(float(mesh.volume)), "surface_area_mm2": float(mesh.area)}
+    return estimate_material(metrics, material, nozzle_mm=nozzle_mm, perimeters=perimeters, infill_pct=infill_pct)["part_g"]
+
+
 def voronoi_lighten(
     mesh_or_path,
     out_path: str | Path,
@@ -366,7 +376,11 @@ def voronoi_lighten(
     symmetry: str = "auto",
     shape: str = "organic",
     style: str = "auto",
-    max_boolean_trials: int = 7,
+    perimeters: int = 3,
+    infill_pct: float = 15.0,
+    nozzle_mm: float = 0.4,
+    material: str = "pla",
+    allow_no_saving: bool = False,
 ) -> dict[str, Any]:
     """Cut openings into a closed mesh, bounded for stability.
 
@@ -379,6 +393,9 @@ def voronoi_lighten(
         and a solid border) — looks like topology-optimised skeletal brackets
         for larger reductions; heuristic, NOT FEA topology optimisation;
       - 'auto': cells for target <= 0.35, skeleton above that.
+    perimeters/infill_pct/nozzle_mm: print settings for the net-saving estimate.
+    Each opening removes sparse infill but adds full-density walls, so without a
+    clear net saving the solid part is written unchanged unless allow_no_saving.
     """
     target = _validate_param("target_reduction", target_reduction)
     hard_max = _validate_param("max_reduction", max_reduction)
@@ -699,6 +716,27 @@ def voronoi_lighten(
             extra_info["cutout_groups_available"] = n
             extra_info["cutout_groups_applied"] = 0
         applied = len(chosen_polys)
+
+    if chosen_mesh is not None and applied:
+        before_g, after_g = (_printed_grams(m, perimeters, infill_pct, nozzle_mm, material) for m in (mesh, chosen_mesh))
+        saving = 1.0 - after_g / before_g if before_g else 0.0
+        info["estimated_print"] = {
+            "baseline_g": before_g,
+            "lightened_g": after_g,
+            "saving_fraction": round(saving, 3),
+            "perimeters": perimeters,
+            "infill_pct": infill_pct,
+        }
+        if saving < MIN_NET_SAVING:
+            verdict = (
+                f"No clear material saving: about {before_g:g} g solid and {after_g:g} g with cut-outs, "
+                "because the new hole walls replace sparse infill."
+            )
+            if allow_no_saving:
+                warnings.append(verdict)
+            else:
+                applied = 0
+                extra_info["reason"] = f"{verdict} The solid part was kept; try a thinner plate or a pocket instead."
 
     if chosen_mesh is None or applied == 0:
         result_mesh = base_mesh.copy()

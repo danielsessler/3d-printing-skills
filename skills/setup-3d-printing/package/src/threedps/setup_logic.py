@@ -216,6 +216,7 @@ def configure(
             extra = {
                 "note": f"No printer hint supplied: auto-selected machine preset {presets['machine']!r} — confirm it with the user."
             }
+    previous_bed_type = cfg.get("slicer", {}).get("bed_type")
     cfg["slicer"] = {
         "backend": backend_norm,
         "path": info["path"],
@@ -226,7 +227,7 @@ def configure(
         "command_prefix": list(info.get("command_prefix") or []),
     }
     if backend_norm in {"bambu-studio", "orcaslicer"}:
-        chosen_bed = bed_type or cfg.get("slicer", {}).get("bed_type") or DEFAULT_BED_TYPE
+        chosen_bed = bed_type or previous_bed_type or DEFAULT_BED_TYPE
         cfg["slicer"]["bed_type"] = str(chosen_bed)
     cfg.setdefault("printer", {})
     cfg["printer"]["name"] = printer_model or cfg["printer"].get("name")
