@@ -254,6 +254,16 @@ def _savings_tips(
         tips.append(
             f"Material {brief['material']} is not the preferred choice for {brief.get('use_case')}; switching to {prefs[0]} fits the use case better."
         )
+    if brief.get("minimize_material"):
+        shape = brief.get("cutout_shape", "organic")
+        tips.insert(
+            0,
+            f"Material minimization requested (cut-out shape: {shape}): if bulky solid regions remain, add symmetrical "
+            f"cut-outs with `3dps lighten <part.stl> -o <light.stl> --brief <brief.json> --shape {shape}` "
+            "(solid border and struts preserved; default removal target ~20–25% with a hard cap ~30–35%). Keep the "
+            "sturdier result unless the lightened part lowers material/time without lowering the verdict; re-verify "
+            "both baseline and lightened STL.",
+        )
     if not tips:
         tips.append("No obvious material savings: geometry and supports are already near the use-case minimums.")
     return tips
@@ -755,6 +765,8 @@ def evaluate(
     material_report: dict[str, Any] = {
         "material": material_key,
         "material_name": material.get("name"),
+        "minimize_material": bool(brief.get("minimize_material")),
+        "cutout_shape": brief.get("cutout_shape", "organic"),
         "estimated": estimate,
         "coupon": (
             {"requested": True, "source": coupon_source, "grams": round(coupon_g, 2), "time_min": round(coupon_time_min, 1)}

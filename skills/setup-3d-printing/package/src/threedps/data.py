@@ -30,6 +30,33 @@ def materials_meta() -> dict[str, Any]:
     return {"schema_version": raw.get("schema_version"), "disclaimer": raw.get("disclaimer")}
 
 
+CUTOUT_SHAPES = ["organic", "hexagon", "circle", "square"]
+CUTOUT_SHAPE_ALIASES = {
+    "organic": "organic",
+    "voronoi": "organic",
+    "hexagon": "hexagon",
+    "hexagonal": "hexagon",
+    "hex": "hexagon",
+    "circle": "circle",
+    "circular": "circle",
+    "round": "circle",
+    "square": "square",
+    "rect": "square",
+    "rectangle": "square",
+}
+
+
+def normalize_cutout_shape(value: str | None) -> str:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "organic"
+    if not isinstance(value, str):
+        raise ValueError(f"cutout_shape must be a string, got {value!r}")
+    key = value.strip().lower()
+    if key not in CUTOUT_SHAPE_ALIASES:
+        raise ValueError(f"Unknown cutout shape {value!r}. Choose one of: {', '.join(CUTOUT_SHAPES)}")
+    return CUTOUT_SHAPE_ALIASES[key]
+
+
 MATERIAL_ALIASES = {
     "pla": "pla",
     "petg": "petg",

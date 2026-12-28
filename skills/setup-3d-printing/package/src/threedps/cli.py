@@ -188,6 +188,10 @@ def _cmd_init_job(args: argparse.Namespace) -> int:
         raw["material"] = args.material
     if args.description:
         raw["description"] = args.description
+    if getattr(args, "minimize_material", False):
+        raw["minimize_material"] = True
+    if getattr(args, "cutout_shape", None):
+        raw["cutout_shape"] = args.cutout_shape
     try:
         normalized = normalize_brief(raw)
     except Exception as exc:
@@ -243,6 +247,11 @@ def main() -> None:
     part = build()
     out = Path(__file__).with_name("part.stl")
     export_part(part, out)  # STL, seated on Z=0
+    # Optional lightweighting when brief.minimize_material is true:
+    #   from threedps.lightweight import lighten_stl
+    #   base = Path(__file__).with_name("base.stl"); export_part(build(), base)
+    #   lighten_stl(base, out, shape="organic", symmetry="auto")  # see `3dps lighten --help`
+    # Then verify baseline and lightened STL and keep the sturdier winner unless material improves.
     info = check_export(out)
     print(json.dumps({
         "stl": str(out),
@@ -361,6 +370,91 @@ def _cmd_coupon(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_lighten(args: argparse.Namespace) -> int:
+    from .data import use_case_info
+    from .lightweight import voronoi_lighten
+
+    brief = None
+    if args.brief:
+        from .brief import load_brief
+
+        brief = load_brief(args.brief)
+    shape = args.shape or (brief.get("cutout_shape") if brief else None) or "organic"
+    target = args.target_reduction
+    max_red = args.max_reduction
+    strut = args.strut_mm
+    margin = args.margin_mm
+    if brief is not None:
+        preset = use_case_info(brief["use_case"])
+        min_wall = float(preset.get("min_wall_mm", 1.2))
+        sturdy = brief["use_case"] in {
+            "dirty-workshop",
+            "mechanical-load",
+            "outdoor",
+            "child-toy",
+            "food-contact",
+        }
+        default_target = 0.20 if sturdy else 0.25
+        default_max = 0.30 if sturdy else 0.35
+        if target is None:
+            target = default_target
+        if max_red is None:
+            max_red = default_max
+        if strut is None:
+            strut = max(2.4, min_wall * 1.5)
+        if margin is None:
+            margin = max(2.5, min_wall * 2.0)
+    else:
+        if target is None:
+            target = 0.25
+        if max_red is None:
+            max_red = 0.35
+        if strut is None:
+            strut = 2.4
+        if margin is None:
+            margin = 3.0
+    info = voronoi_lighten(
+        args.input,
+        args.out,
+        axis=args.axis,
+        target_reduction=target,
+        max_reduction=max_red,
+        strut_mm=strut,
+        margin_mm=margin,
+        cell_mm=args.cell_mm,
+        seed=args.seed,
+        min_cut_area_mm2=args.min_cut_area,
+        symmetry=args.symmetry,
+        shape=shape,
+    )
+    if brief is not None:
+        info["brief_use_case"] = brief["use_case"]
+        if not brief.get("minimize_material"):
+            info["warnings"].append(
+                "brief.minimize_material is false: only use geometric lightweighting if the user confirmed they want minimum material."
+            )
+    if args.json:
+        _print_json(info)
+    else:
+        print(
+            f"Lightened {info['input']} -> {info['output']}: removed "
+            f"{info['removed_fraction'] * 100:.1f}% volume "
+            f"({info['baseline_volume_mm3']} -> {info['lightened_volume_mm3']} mm³), "
+            f"{info['cutouts_applied']}/{info['cutouts_available']} cutouts, watertight={info['watertight']}"
+        )
+        print(
+            f"Settings: shape={info['cutout_shape']} axis={info['axis']} symmetry={info['symmetry_requested']} "
+            f"(detected axes={info['symmetry_detected_axes']}, used={info['symmetry_axes']}), "
+            f"target={info['target_reduction']:.0%} max={info['max_reduction']:.0%}, "
+            f"strut={info['strut_mm']} mm, margin={info['margin_mm']} mm, cell={info['cell_mm']} mm"
+        )
+        if info.get("reason"):
+            print(f"Note: {info['reason']}")
+        for warning in info.get("warnings", []):
+            print(f"Warning: {warning}")
+    return 0
+
+
 def _cmd_calibrate(args: argparse.Namespace) -> int:
     from . import paths as pths
     from .coupon import record_calibration
@@ -475,6 +569,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--use-case", default="household")
     p.add_argument("--material", default=None)
     p.add_argument("--environment", default="indoor")
+    p.add_argument("--minimize-material", action="store_true", help="Ask/design for minimum material with symmetrical cut-outs")
+    p.add_argument("--cutout-shape", choices=["organic", "hexagon", "circle", "square"], default=None)
     p.add_argument("--description")
     p.add_argument("--force", action="store_true", help="Rewrite brief.json for an existing job (existing part.py is preserved)")
     p.add_argument("--json", action="store_true")
@@ -501,6 +597,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-overhangs", action="store_true")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_coupon)
+
+    p = sub.add_parser(
+        "lighten",
+        help="Add symmetrical Voronoi-style cut-outs to a solid STL with stability limits (geometry lightweighting).",
+    )
+    p.add_argument("input", help="Watertight input STL/3MF/OBJ/PLY")
+    p.add_argument("-o", "--out", required=True, help="Output STL path (must differ from input)")
+    p.add_argument("--brief", help="print-brief.json; derives sturdier defaults and checks minimize_material")
+    p.add_argument("--axis", choices=["x", "y", "z"], default="z", help="Cut-out axis (default z = vertical support-free holes)")
+    p.add_argument("--target-reduction", type=float, default=None, help="Target volume reduction fraction, e.g. 0.20")
+    p.add_argument("--max-reduction", type=float, default=None, help="Hard cap on volume reduction fraction (max 0.6)")
+    p.add_argument("--strut-mm", type=float, default=None, help="Minimum strut width between holes (default >=2.4 mm)")
+    p.add_argument("--margin-mm", type=float, default=None, help="Solid border kept around the footprint")
+    p.add_argument("--cell-mm", type=float, default=12.0, help="Approximate Voronoi cell size")
+    p.add_argument("--min-cut-area", type=float, default=8.0, help="Skip cut-outs smaller than this area (mm²)")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--shape", choices=["organic", "hexagon", "circle", "square"], default=None, help="Cut-out shape (default: brief cutout_shape or organic/Voronoi)")
+    p.add_argument("--symmetry", choices=["auto", "xy", "x", "y", "none"], default="auto", help="Mirror pattern symmetry when the footprint allows")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_lighten)
 
     p = sub.add_parser("calibrate", help="Show or record calibration measurements.")
     cal_sub = p.add_subparsers(dest="calibrate_action", required=True)

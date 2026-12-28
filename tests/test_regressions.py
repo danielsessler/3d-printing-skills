@@ -933,3 +933,155 @@ def test_setup_script_paths_empty_env(monkeypatch, tmp_path):
     assert config_dir == Path.home() / ".config" / "3d-printing-skills"
     assert data_dir == Path.home() / ".local" / "share" / "3d-printing-skills"
     assert venv_dir == data_dir / "venv"
+
+
+# ---------------------------------------------------------------------------
+# Minimum-material lightweighting (Voronoi / hexagon / circle / square)
+# ---------------------------------------------------------------------------
+
+def _solid_block(tmp_path, name="block.stl", size=(40, 40, 10)):
+    m = trimesh.creation.box(extents=size)
+    m.apply_translation([size[0] / 2, size[1] / 2, size[2] / 2])
+    p = tmp_path / name
+    m.export(str(p))
+    return p
+
+
+@pytest.mark.parametrize("shape", ["organic", "hexagon", "circle", "square"])
+def test_lighten_shapes_symmetric_and_sturdy(tmp_path, shape):
+    from threedps.lightweight import voronoi_lighten
+
+    base = _solid_block(tmp_path)
+    out = tmp_path / f"light_{shape}.stl"
+    info = voronoi_lighten(
+        base, out, shape=shape, target_reduction=0.20, max_reduction=0.30,
+        strut_mm=3.0, margin_mm=3.0, cell_mm=12.0,
+    )
+    assert info["cutout_shape"] == shape
+    assert info["symmetry_axes"] == ["x", "y"]
+    assert info["watertight"] is True
+    assert info["cutouts_applied"] > 0
+    assert 0.05 < info["removed_fraction"] <= 0.30 + 1e-6
+    assert info["lightened_volume_mm3"] < info["baseline_volume_mm3"]
+    m = load_mesh(out)
+    assert m.is_watertight and m.is_volume
+    cs = info["cutout_centroids"]
+    assert cs
+
+    def has(x, y):
+        return any(abs(c["u"] - x) <= 0.6 and abs(c["v"] - y) <= 0.6 for c in cs)
+
+    for c in cs:
+        assert has(40.0 - c["u"], c["v"]), f"{shape} not left-right symmetric at {c}"
+        assert has(c["u"], 40.0 - c["v"]), f"{shape} not top-bottom symmetric at {c}"
+
+
+def test_lighten_hexagonal_alias_and_parameters(tmp_path):
+    from threedps.lightweight import voronoi_lighten
+
+    base = _solid_block(tmp_path)
+    info = voronoi_lighten(base, tmp_path / "hex.stl", shape="hexagonal", strut_mm=3, margin_mm=3, cell_mm=12)
+    assert info["cutout_shape"] == "hexagon"
+    info2 = voronoi_lighten(base, tmp_path / "none.stl", symmetry="none", strut_mm=3, margin_mm=3, cell_mm=12)
+    assert info2["symmetry_axes"] == []
+    with pytest.raises(ValueError):
+        voronoi_lighten(base, tmp_path / "x.stl", target_reduction=0.4, max_reduction=0.3)
+    with pytest.raises(ValueError):
+        voronoi_lighten(base, tmp_path / "x.stl", max_reduction=0.9)
+    with pytest.raises(ValueError):
+        voronoi_lighten(base, base)
+    with pytest.raises(ValueError):
+        voronoi_lighten(base, tmp_path / "x.stl", shape="star")
+
+
+def test_lighten_no_safe_region_and_asymmetric(tmp_path):
+    from threedps.lightweight import voronoi_lighten
+
+    thin = trimesh.creation.box(extents=(4, 20, 10))
+    thin.apply_translation([2, 10, 5])
+    thin_p = tmp_path / "thin.stl"
+    thin.export(str(thin_p))
+    info = voronoi_lighten(thin_p, tmp_path / "thin_out.stl", margin_mm=3.0, strut_mm=2.4, cell_mm=12)
+    assert info["cutouts_applied"] == 0
+    assert info["removed_fraction"] == 0.0
+    assert "No safe cut-out region" in info["reason"]
+
+    a = trimesh.creation.box(extents=(40, 10, 10)); a.apply_translation([20, 5, 5])
+    b = trimesh.creation.box(extents=(10, 40, 10)); b.apply_translation([5, 20, 5])
+    lshape = trimesh.boolean.union([a, b], engine="manifold")
+    lp = tmp_path / "l.stl"
+    lshape.export(str(lp))
+    info2 = voronoi_lighten(lp, tmp_path / "l_out.stl", shape="circle", margin_mm=2.0, strut_mm=2.4, cell_mm=10, target_reduction=0.15, max_reduction=0.25)
+    assert info2["watertight"] is True
+
+
+def test_brief_minimize_material_and_cutout_shape():
+    b = normalize_brief({"use_case": "household", "minimize_material": "yes", "cutout_shape": "Hexagonal"})
+    assert b["minimize_material"] is True
+    assert b["cutout_shape"] == "hexagon"
+    assert normalize_brief({"cutout_shape": "voronoi"})["cutout_shape"] == "organic"
+    assert normalize_brief({})["minimize_material"] is False
+    assert normalize_brief({})["cutout_shape"] == "organic"
+    with pytest.raises(BriefError):
+        normalize_brief({"cutout_shape": "star"})
+    with pytest.raises(BriefError):
+        normalize_brief({"minimize_material": "maybe"})
+
+
+def test_minimize_material_rules_tips_and_report_fields():
+    from threedps.rules import evaluate
+
+    metrics = _clean_metrics()
+    for use_case, shape in (("household", "circle"), ("dirty-workshop", "organic")):
+        brief = normalize_brief({"use_case": use_case, "material": "petg", "minimize_material": True, "cutout_shape": shape})
+        r = evaluate(brief, metrics)
+        assert r["material_report"]["minimize_material"] is True
+        assert r["material_report"]["cutout_shape"] == shape
+        tips = " ".join(r["material_report"]["savings_tips"])
+        assert "3dps lighten" in tips and f"--shape {shape}" in tips
+        assert "symmetrical" in tips
+
+
+def test_cli_lighten_with_brief_and_init_job_flags(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    rc = main(["init-job", "block", "--use-case", "dirty", "--material", "petg", "--minimize-material", "--cutout-shape", "hexagon", "--json"])
+    assert rc == 0
+    job = Path(json.loads(capsys.readouterr().out)["job_dir"])
+    brief = json.loads((job / "brief.json").read_text())
+    assert brief["minimize_material"] is True and brief["cutout_shape"] == "hexagon"
+    base = _solid_block(job, "base.stl")
+    out = job / "light.stl"
+    rc2 = main(["lighten", str(base), "-o", str(out), "--brief", str(job / "brief.json"), "--json"])
+    assert rc2 == 0
+    info = json.loads(capsys.readouterr().out)
+    assert info["cutout_shape"] == "hexagon"
+    assert info["symmetry_axes"] == ["x", "y"]
+    assert info["removed_fraction"] <= info["max_reduction"] + 1e-6
+    # dirty-workshop derives sturdier defaults
+    assert info["max_reduction"] == 0.30
+    assert info["target_reduction"] == 0.20
+    assert info["strut_mm"] >= 2.4
+    # explicit --shape overrides brief shape
+    rc3 = main(["lighten", str(base), "-o", str(job / "circle.stl"), "--brief", str(job / "brief.json"), "--shape", "circle", "--json"])
+    assert rc3 == 0
+    info2 = json.loads(capsys.readouterr().out)
+    assert info2["cutout_shape"] == "circle"
+    # minimizing disabled in brief adds warning
+    (job / "brief.json").write_text(json.dumps({"name": "b", "use_case": "household", "minimize_material": False}))
+    rc4 = main(["lighten", str(base), "-o", str(job / "warn.stl"), "--brief", str(job / "brief.json"), "--json"])
+    assert rc4 == 0
+    info3 = json.loads(capsys.readouterr().out)
+    assert any("minimize_material is false" in w for w in info3["warnings"])
+
+
+def test_lighten_axis_x_roundtrip(tmp_path):
+    from threedps.lightweight import voronoi_lighten
+
+    base = _solid_block(tmp_path)
+    out = tmp_path / "x.stl"
+    info = voronoi_lighten(base, out, axis="x", shape="square", strut_mm=3, margin_mm=3, cell_mm=6, target_reduction=0.15, max_reduction=0.25)
+    assert info["watertight"] is True
+    assert info["removed_fraction"] > 0
+    m = load_mesh(out)
+    assert m.is_watertight
+    assert m.extents[0] == pytest.approx(40, abs=0.2)

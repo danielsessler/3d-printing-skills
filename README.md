@@ -77,15 +77,18 @@ Safety gates (food, child toys, medical, mains, pressure, overhead, safety-criti
 
 ### Material saving & use cases
 
-Every brief carries use case, environment, load/abuse, safety, printer/nozzle/material, supports allowed, fits, quantities, budgets (`max_material_g`, `max_time_min`, `max_cost` + optional `material_cost_per_g`) and efficiency priority. Presets:
+Every brief carries use case, environment, load/abuse, safety, printer/nozzle/material, supports allowed, fits, quantities, budgets (`max_material_g`, `max_time_min`, `max_cost` + optional `material_cost_per_g`), efficiency priority, and optional minimum-material lightweighting (`minimize_material`, `cutout_shape`: `organic` Voronoi / `hexagon` / `circle` / `square`; the skill asks whether the user wants minimum material and which shape). Presets:
 `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`.
 
 Both skills run a material-saving pass: avoid supports by geometry, shell+infill instead of solid, classify true bridges vs cantilevers, report estimated/sliced grams (part + supports + purge + coupon) and time, show trade-offs, and **never silently go below the use-case strength floor** (no infill-below-floor tips). Whole-job budgets count quantity × per-copy + coupon; when slicing is available the generated coupon is sliced too. Unmeasured budgets/price cap at CAUTION.
+
+When the user wants minimum material, `make-stl` asks for a cut-out shape (`organic` Voronoi, `hexagon`, `circle`, `square`) and uses `3dps lighten` to add symmetrical cellular cut-outs where the geometry allows — vertical Z holes (support-free), solid border and generous struts, removal target ~20–25% with a sturdy hard cap (~30–35%), mirrored across symmetry axes when the footprint is symmetric. It is geometry lightweighting (slicers have no Voronoi infill; gyroid sparse infill still applies). Baseline and lightened STLs are both verified and the sturdier result wins unless material/time genuinely improves without lowering the verdict.
 
 ### Calibration
 
 ```bash
 3dps coupon     # writes 3dps-output/coupon.stl: clearance holes, wall tabs, bridge, overhang fins
+3dps lighten print-jobs/cable-clip/part.stl -o print-jobs/cable-clip/part_light.stl --brief print-jobs/cable-clip/brief.json --shape organic
 3dps calibrate record --clearance-kind snug --measured-mm 0.15 --notes "PETG, 0.4 nozzle"
 3dps calibrate show
 ```

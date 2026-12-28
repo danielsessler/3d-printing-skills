@@ -24,3 +24,4 @@ Run them manually in a fresh agent session or wire the prompts into your agent's
 | `11-string-booleans-calibration` | verify-print, setup | string `"false"` bools, invalid brief/calibration rejected cleanly, flow vs shrinkage semantics |
 | `12-split-and-improvements` | setup, verify-print, make-stl | split suggestion needs consent even in auto; savings reported; no extra report files |
 | `13-unneeded-material` | verify-print, make-stl | asks about purposeless features, hollows only with a net saving, invents nothing |
+| `14-minimum-material-cutouts` | make-stl, verify-print | asks minimum-material + shape (organic/hexagon/circle/square); symmetric Z cut-outs with sturdy caps; verify baseline vs lightened |

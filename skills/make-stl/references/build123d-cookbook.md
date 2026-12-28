@@ -72,6 +72,37 @@ export_part(high, "part_b.stl")   # rotate first if another side should face the
 
 For screws, use a through `clearance_hole` in one piece and an insert or pilot `hole` in the other at the same x, y. Use `Plane.XZ` or `Plane.YZ` for vertical cuts.
 
+## Optional lightweighting from `part.py`
+
+When the brief has `minimize_material: true`, keep the parametric solid as the baseline and reproduce the cut-out step in the script:
+
+```python
+from pathlib import Path
+from threedps.helpers import *
+from threedps.lightweight import lighten_stl
+
+# ... build() returns the sturdy base solid ...
+if __name__ == "__main__":
+    here = Path(__file__).parent
+    base = here / "base.stl"
+    out = here / "part.stl"
+    export_part(build(), base)                       # baseline for comparison
+    info = lighten_stl(
+        base, out,
+        shape="organic",          # organic | hexagon | circle | square (from brief.cutout_shape)
+        symmetry="auto",          # mirror pattern across symmetric centre axes when possible
+        target_reduction=0.20,    # lower (~0.20) for sturdy use cases; cap via max_reduction=0.30
+        max_reduction=0.30,
+        strut_mm=2.8,
+        margin_mm=3.0,
+        cell_mm=12.0,
+    )
+    print(info["removed_fraction"], info["cutouts_applied"], info["symmetry_axes"])
+```
+
+Or from the shell: `<venv>/bin/3dps lighten base.stl -o light.stl --brief brief.json --shape organic --symmetry auto` (use-case-derived sturdy defaults when `--brief` is passed). Verify **both** `base.stl` and `part.stl`; keep the lightened version only if material/time improves without lowering the verdict. The helper cuts only watertight solids, preserves a solid border/struts, refuses to overwrite the input and keeps Z cut-outs support-free by default. It does not understand semantic keep-outs (fits, bosses, threads) — inspect and reduce cut-outs where needed.
+
+
 ## Common patterns
 
 ```python

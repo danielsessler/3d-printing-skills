@@ -39,6 +39,21 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 - Replace lost stiffness with a few ribs at the wall thickness, running along the load.
 - Cutting a window through a plate saves plastic only if it removes more infill and skin than its new edge walls add. Small lightening holes usually cost material. Compare grams before and after.
 
+## Geometric lightweighting (when `minimize_material` is true)
+
+When the user asks for minimum material, add **cellular cut-outs** in bulky solid areas — but bias toward stability ("sturdier rather than barely strong"):
+
+- Ask the user for the cut-out shape: **organic (Voronoi)**, **hexagonal**, **circle** or **square**; default recommendation is organic/Voronoi. Record it in `brief.cutout_shape`; `3dps lighten --brief brief.json` reads it automatically (override with `--shape`).
+- Patterns are mirrored across the footprint's centre axes when the footprint is symmetric (`--symmetry auto`, default); keep symmetry when possible, including when selecting a subset of cells.
+- **Default safe settings** (derived from the brief with `3dps lighten ... --brief`):
+  - `dirty-workshop`, `mechanical-load`, `outdoor`, `child-toy`, `food-contact`: target volume removal ~20%, hard cap 30%, strut ≥ max(2.4 mm, 1.5× min wall), border margin ≥ max(2.5 mm, 2× min wall).
+  - other use cases: target ~25%, hard cap 35%, same strut/margin floors.
+  - Axis Z by default: vertical through-holes are support-free for FDM and keep print orientation. X/Y cut-outs are available but can add overhangs/bridging — verify before choosing them.
+- Never cut through load paths, screw bosses/fasteners, mating or sealing faces, threads, bearing/magnet pockets, cosmetic faces, thin walls or functional surfaces. Keep the solid border and generous struts; in doubt reduce the target or keep the baseline. The tool cannot know semantic features, so inspect placement (preview) and verify.
+- Slicers do not have a Voronoi infill pattern; gyroid is the closest isotropic sparse infill and still applies underneath the geometry cut-outs. Do not change preset infill below its floor.
+- `3dps lighten` refuses to overwrite the input and returns removed fraction/cutout counts/symmetry info. **Always verify baseline and lightened STLs**; keep the lightened part only if material/time genuinely drops without lowering the verdict or introducing thin-wall/overhang problems. Otherwise keep the sturdier baseline or fewer cut-outs.
+
+
 ## Holes, fits and fasteners
 
 - Holes near the bed print slightly small/oval; add a small chamfer/counterbore. Vertical holes print roundest; horizontal holes in FDM sag/ovalise — use teardrops or print vertical where precision matters.
