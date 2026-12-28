@@ -37,7 +37,9 @@ Environment variable names must start with a letter (shell limitation), hence `T
     "filaments": {
       "pla": "<pla preset name>",
       "petg": "<petg preset name>"
-    }
+    },
+    "bed_type": "Textured PEI Plate",
+    "command_prefix": []
   },
   "materials_available": ["abs", "asa", "pa", "pc", "petg", "pla", "tpu"],
   "calibration": {
@@ -51,7 +53,8 @@ Environment variable names must start with a letter (shell limitation), hence `T
     "layer_height_mm": 0.2,
     "supports_allowed": false,
     "efficiency_priority": "balanced",
-    "material": "pla"
+    "material": "pla",
+    "price_per_g": null
   }
 }
 ```
@@ -73,6 +76,7 @@ Detection checks standard application paths and `PATH` per backend, then collect
   - Linux equivalents under `~/.config/BambuStudio`; binary names `bambu-studio`/`BambuStudio`.
 - **OrcaSlicer**: `/Applications/OrcaSlicer.app`, `~/Library/Application Support/OrcaSlicer` (or `~/.config/OrcaSlicer`), binary `orca-slicer`/`OrcaSlicer`.
 - **PrusaSlicer**: `/Applications/PrusaSlicer.app` or `prusa-slicer`; v1 expects explicit `.ini` preset paths in `setup configure`.
+- **Linux extras**: AppImages in `~/Applications`, `~/bin`, `~/.local/bin`, `/opt`, `/usr/local/bin`; Flatpak apps via `flatpak list --app` (run with `flatpak run <app-id>`, stored in `slicer.command_prefix`); profile roots also include `~/.var/app/<id>/config/<Slicer>`. `slicer.command_prefix` is `[]` for normal binaries.
 
 ## Preset resolution (Bambu Studio / OrcaSlicer)
 

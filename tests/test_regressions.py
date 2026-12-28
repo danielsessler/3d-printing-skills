@@ -601,6 +601,7 @@ def test_profile_selection_and_validation(fake_profile_root):
 
 
 def _make_fake_slicer_binary(tmp_path: Path, script_body: str) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     p = tmp_path / "fake_slicer.py"
     p.write_text("#!/usr/bin/env python3\n" + script_body)
     p.chmod(p.stat().st_mode | stat.S_IEXEC)
@@ -812,6 +813,110 @@ def test_configure_validation_rejects_bad_inputs(fake_profile_root, monkeypatch)
     assert res["material"] == "pa"
     assert res["presets"]["machine"] == "Vendor A 0.4 nozzle"
     assert res["printer"]["bed_mm"] == [120.0, 100.0, 90.0]
+
+
+def test_linux_detection_appimage_and_flatpak(monkeypatch, tmp_path):
+    import threedps.slicers as S
+
+    monkeypatch.setattr(S, "_candidate_dirs", lambda backend: [])
+    monkeypatch.setattr(S, "_linux_binary_candidates", lambda backend: [])
+
+    home = tmp_path / "home"
+    apps = home / "Applications"
+    apps.mkdir(parents=True)
+    appimage = apps / "OrcaSlicer_Linux_2.3.0.AppImage"
+    appimage.write_text("#!/bin/sh\n")
+    appimage.chmod(appimage.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(S.shutil, "which", lambda name: None)
+    found = {d["backend"]: d for d in S.detect_slicers()}
+    assert "orcaslicer" in found
+    assert found["orcaslicer"]["path"] == str(appimage)
+    assert "command_prefix" not in found["orcaslicer"]
+
+    # Flatpak installs (OrcaSlicer is commonly installed as a Flatpak on Linux)
+    flatpak_bin = tmp_path / "flatpak"
+    flatpak_bin.write_text("#!/bin/sh\n")
+    flatpak_bin.chmod(flatpak_bin.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(S, "_appimage_candidates", lambda backend: [])
+    monkeypatch.setattr(S.shutil, "which", lambda name: str(flatpak_bin) if name == "flatpak" else None)
+    monkeypatch.setattr(
+        S.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(
+            returncode=0,
+            stdout="com.prusa3d.PrusaSlicer\nio.github.softfever.OrcaSlicer\n",
+            stderr="",
+        ),
+    )
+    found2 = S.detect_slicers()
+    backend_order = [d["backend"] for d in found2]
+    assert backend_order.index("orcaslicer") < backend_order.index("prusaslicer")
+    orca = next(d for d in found2 if d["backend"] == "orcaslicer")
+    assert orca["path"] == str(flatpak_bin)
+    assert orca["command_prefix"] == ["run", "io.github.softfever.OrcaSlicer"]
+    assert orca["launch"].endswith("flatpak run io.github.softfever.OrcaSlicer")
+
+
+def test_get_slicer_auto_prefers_orca_and_honours_configured_backend(monkeypatch, fake_profile_root):
+    import threedps.slicers as S
+
+    detected = [
+        {"backend": "orcaslicer", "name": "OrcaSlicer", "path": "/bin/true", "version": None, "profile_roots": [str(fake_profile_root)], "command_prefix": ["run", "io.github.softfever.OrcaSlicer"]},
+        {"backend": "prusaslicer", "name": "PrusaSlicer", "path": "/bin/true", "version": None, "profile_roots": []},
+    ]
+    monkeypatch.setattr(S, "detect_slicers", lambda: detected)
+    auto = S.get_slicer("auto", {"slicer": {"backend": None}})
+    assert auto["backend"] == "orcaslicer"
+    assert auto["command_prefix"] == ["run", "io.github.softfever.OrcaSlicer"]
+    configured = S.get_slicer("auto", {"slicer": {"backend": "prusaslicer"}})
+    assert configured["backend"] == "prusaslicer"
+    explicit = S.get_slicer("orcaslicer", {"slicer": {"backend": "prusaslicer"}})
+    assert explicit["backend"] == "orcaslicer"
+
+
+def test_slice_model_backend_source_and_command_prefix(fake_profile_root, fixtures, tmp_path, monkeypatch):
+    import threedps.slicers as S
+
+    script = r'''
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+outdir = Path(args[args.index("--outputdir") + 1])
+outdir.mkdir(parents=True, exist_ok=True)
+(outdir / "plate_1.gcode").write_text(
+    "; estimated printing time (normal mode) = 1m 0s\n"
+    "; total filament weight [g] : 2.00\n"
+    "; enable_support = 0\n; wall_loops = 2\n; sparse_infill_density = 15%\n; layer_height = 0.2\n"
+)
+(outdir / "result.json").write_text(json.dumps({"return_code": 0, "error_string": "Success.", "sliced_plates": [{"warning_message": ""}]}))
+(outdir / "ready.3mf").write_text("fake")
+'''
+    fake_flatpak = _make_fake_slicer_binary(tmp_path / "flatpak_test", script)
+    # Use the fake binary as the 'flatpak' executable; command_prefix simulates `flatpak run <id>`.
+    monkeypatch.setattr(
+        S, "detect_slicers",
+        lambda: [{
+            "backend": "orcaslicer", "name": "OrcaSlicer", "path": str(fake_flatpak), "version": "0",
+            "profile_roots": [str(fake_profile_root)], "command_prefix": ["run", "io.github.softfever.OrcaSlicer"],
+        }],
+    )
+    cfg_auto = {"slicer": {"backend": None, "presets": {}}}
+    res = S.slice_model(
+        fixtures["cube"], tmp_path / "o1", config=cfg_auto, material_key="pla", printer_name="Vendor A",
+        nozzle_mm=0.4, layer_height_mm=0.2,
+    )
+    assert res["available"] is True and res["failed"] is False, res
+    assert res["backend"] == "orcaslicer"
+    assert res["backend_source"] == "auto-detected"
+    cfg_pinned = {"slicer": {"backend": "orcaslicer", "path": str(fake_flatpak), "presets": {
+        "machine": "Vendor A 0.4 nozzle", "process": "0.20mm Standard @Vendor A", "filament": "Vendor PLA"}}}
+    res2 = S.slice_model(
+        fixtures["cube"], tmp_path / "o2", config=cfg_pinned, material_key="pla", printer_name="Vendor A",
+        nozzle_mm=0.4, layer_height_mm=0.2,
+    )
+    assert res2["failed"] is False
+    assert res2["backend_source"] == "config"
 
 
 def test_setup_script_paths_empty_env(monkeypatch, tmp_path):

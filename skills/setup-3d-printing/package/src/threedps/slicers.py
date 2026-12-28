@@ -136,7 +136,7 @@ def _sorted_user_children(user_root: Path) -> list[Path]:
     return [c for c in sorted(user_root.iterdir(), key=key) if c.is_dir()]
 
 
-def _profile_roots(backend: str, app_dir: Path | None = None) -> list[Path]:
+def _profile_roots(backend: str, app_dir: Path | None = None, flatpak_app_id: str | None = None) -> list[Path]:
     """Return preset roots in low-to-high precedence order."""
     home = Path.home()
     roots: list[Path] = []
@@ -154,6 +154,10 @@ def _profile_roots(backend: str, app_dir: Path | None = None) -> list[Path]:
         if user_root.is_dir():
             for child in _sorted_user_children(user_root):
                 roots.append(child)
+        if flatpak_app_id:
+            for candidate in (home / ".var" / "app" / flatpak_app_id / "config" / "BambuStudio",):
+                if candidate.is_dir():
+                    roots.append(candidate)
     elif backend == "orcaslicer":
         support = home / "Library" / "Application Support" / "OrcaSlicer"
         if not support.exists():
@@ -164,12 +168,23 @@ def _profile_roots(backend: str, app_dir: Path | None = None) -> list[Path]:
         if user_root.is_dir():
             for child in _sorted_user_children(user_root):
                 roots.append(child)
+        if flatpak_app_id:
+            for candidate in (
+                home / ".var" / "app" / flatpak_app_id / "config" / "OrcaSlicer",
+                home / ".var" / "app" / flatpak_app_id / "data" / "OrcaSlicer",
+            ):
+                if candidate.is_dir():
+                    roots.append(candidate)
     elif backend == "prusaslicer":
         support = home / "Library" / "Application Support" / "PrusaSlicer"
         if not support.exists():
             support = home / ".config" / "PrusaSlicer"
         if support.is_dir():
             roots.append(support)
+        if flatpak_app_id:
+            for candidate in (home / ".var" / "app" / flatpak_app_id / "config" / "PrusaSlicer",):
+                if candidate.is_dir():
+                    roots.append(candidate)
     out: list[Path] = []
     seen: set[str] = set()
     for r in roots:
@@ -179,12 +194,97 @@ def _profile_roots(backend: str, app_dir: Path | None = None) -> list[Path]:
     return out
 
 
+def _linux_binary_candidates(backend: str) -> list[Path]:
+    paths = {
+        "bambu-studio": [
+            "/usr/bin/bambu-studio",
+            "/usr/local/bin/bambu-studio",
+            "/usr/bin/BambuStudio",
+            "/opt/bambu-studio/bin/bambu-studio",
+            "/opt/BambuStudio/bin/bambu-studio",
+        ],
+        "orcaslicer": [
+            "/usr/bin/orca-slicer",
+            "/usr/local/bin/orca-slicer",
+            "/usr/bin/OrcaSlicer",
+            "/opt/orcaslicer/bin/orca-slicer",
+            "/opt/OrcaSlicer/bin/orca-slicer",
+            "/opt/OrcaSlicer/orca-slicer",
+        ],
+        "prusaslicer": [
+            "/usr/bin/prusa-slicer",
+            "/usr/local/bin/prusa-slicer",
+            "/usr/bin/PrusaSlicer",
+            "/opt/prusaslicer/bin/prusa-slicer",
+            "/opt/PrusaSlicer/bin/prusa-slicer",
+        ],
+    }[backend]
+    return [Path(p) for p in paths]
+
+
+def _appimage_candidates(backend: str) -> list[Path]:
+    home = Path.home()
+    search_dirs = [home / "Applications", home / "bin", home / ".local" / "bin", Path("/opt"), Path("/usr/local/bin")]
+    patterns = {
+        "bambu-studio": ["*BambuStudio*.AppImage", "*bambu-studio*.AppImage", "*Bambu_Studio*.AppImage"],
+        "orcaslicer": ["*OrcaSlicer*.AppImage", "*orca-slicer*.AppImage", "*orca_slicer*.AppImage"],
+        "prusaslicer": ["*PrusaSlicer*.AppImage", "*prusa-slicer*.AppImage"],
+    }[backend]
+    found: list[Path] = []
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for pattern in patterns:
+            for p in sorted(d.glob(pattern)):
+                if p.is_file() and os.access(p, os.X_OK):
+                    found.append(p)
+    return found
+
+
+def _flatpak_slicer_apps() -> dict[str, str]:
+    """Return backend -> flatpak application id for installed slicer Flatpaks."""
+    flatpak = shutil.which("flatpak")
+    if not flatpak:
+        return {}
+    try:
+        proc = subprocess.run(
+            [flatpak, "list", "--app", "--columns=application"],
+            capture_output=True,
+            text=True,
+            timeout=6,
+        )
+    except Exception:
+        return {}
+    if proc.returncode != 0:
+        return {}
+    apps: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        app = line.strip()
+        low = app.lower()
+        if not app:
+            continue
+        if "orcaslicer" in low:
+            apps.setdefault("orcaslicer", app)
+        elif "prusaslicer" in low or "slic3r" in low:
+            apps.setdefault("prusaslicer", app)
+        elif "bambustudio" in low or "bambu-studio" in low:
+            apps.setdefault("bambu-studio", app)
+    return apps
+
+
 def detect_slicers() -> list[dict[str, Any]]:
-    """Find installed slicers and their preset roots. Generic, no assumptions."""
+    """Find installed slicers and their preset roots. Generic, no assumptions.
+
+    Linux: checks PATH, standard binary locations, AppImage files in common
+    directories, and Flatpak applications (using `flatpak run <app-id>`).
+    """
     found: list[dict[str, Any]] = []
+    flatpak_apps = _flatpak_slicer_apps()
     for backend in ("bambu-studio", "orcaslicer", "prusaslicer"):
         binary: Path | None = None
         app_dir: Path | None = None
+        command_prefix: list[str] = []
+        flatpak_id: str | None = None
         for d in _candidate_dirs(backend):
             if d.is_dir():
                 b = _app_binary(d, backend)
@@ -192,27 +292,44 @@ def detect_slicers() -> list[dict[str, Any]]:
                     binary, app_dir = b, d
                     break
         if binary is None:
+            for p in _linux_binary_candidates(backend):
+                if p.is_file() and os.access(p, os.X_OK):
+                    binary = p
+                    break
+        if binary is None:
+            for p in _appimage_candidates(backend):
+                binary = p
+                break
+        if binary is None:
             for name in _which_names(backend):
                 which = shutil.which(name)
                 if which:
                     binary = Path(which)
                     break
+        if binary is None and backend in flatpak_apps:
+            flatpak = shutil.which("flatpak")
+            if flatpak:
+                flatpak_id = flatpak_apps[backend]
+                binary = Path(flatpak)
+                command_prefix = ["run", flatpak_id]
         if binary is None:
             continue
-        roots = _profile_roots(backend, app_dir)
-        found.append(
-            {
-                "backend": backend,
-                "name": {
-                    "bambu-studio": "Bambu Studio",
-                    "orcaslicer": "OrcaSlicer",
-                    "prusaslicer": "PrusaSlicer",
-                }[backend],
-                "path": str(binary),
-                "version": _mac_version(app_dir) if app_dir else None,
-                "profile_roots": [str(r) for r in roots],
-            }
-        )
+        roots = _profile_roots(backend, app_dir, flatpak_id)
+        info: dict[str, Any] = {
+            "backend": backend,
+            "name": {
+                "bambu-studio": "Bambu Studio",
+                "orcaslicer": "OrcaSlicer",
+                "prusaslicer": "PrusaSlicer",
+            }[backend],
+            "path": str(binary),
+            "version": _mac_version(app_dir) if app_dir else None,
+            "profile_roots": [str(r) for r in roots],
+        }
+        if command_prefix:
+            info["command_prefix"] = command_prefix
+            info["launch"] = " ".join([str(binary), *command_prefix])
+        found.append(info)
     return found
 
 
@@ -228,13 +345,16 @@ def get_slicer(backend: str, config: dict[str, Any] | None = None) -> dict[str, 
             return info
     pinned = (config or {}).get("slicer", {})
     if pinned.get("backend") == backend and pinned.get("path") and Path(pinned["path"]).exists():
-        return {
+        info = {
             "backend": backend,
             "name": backend,
             "path": pinned["path"],
             "version": None,
             "profile_roots": pinned.get("profile_roots", []),
         }
+        if pinned.get("command_prefix"):
+            info["command_prefix"] = list(pinned["command_prefix"])
+        return info
     return None
 
 
@@ -947,6 +1067,7 @@ def _slice_bambu_family(
     overhang_limit_deg: float = 45.0,
     layer_height_mm: float | None = None,
     flow_multiplier: float = 1.0,
+    command_prefix: list[str] | None = None,
     timeout: int = 180,
 ) -> dict[str, Any]:
     index = ProfileIndex(profile_roots)
@@ -1000,6 +1121,7 @@ def _slice_bambu_family(
         datadir = tmp_path / "data"
         cmd = [
             binary,
+            *list(command_prefix or []),
             "--load-settings",
             f"{machine_f};{process_f}",
             "--load-filaments",
@@ -1156,6 +1278,7 @@ def _slice_prusa(
     supports_enabled: bool,
     overrides: dict[str, Any] | None = None,
     layer_height_mm: float | None = None,
+    command_prefix: list[str] | None = None,
     timeout: int = 180,
 ) -> dict[str, Any]:
     """Best-effort PrusaSlicer adapter with effective-setting readback."""
@@ -1170,7 +1293,7 @@ def _slice_prusa(
             )
     out_dir.mkdir(parents=True, exist_ok=True)
     out_gcode = out_dir / "ready.gcode"
-    cmd = [binary, "--export-gcode", "--output", str(out_gcode)]
+    cmd = [binary, *list(command_prefix or []), "--export-gcode", "--output", str(out_gcode)]
     for key in ("machine", "process", "filament"):
         cmd += ["--load", str(Path(str(presets[key])).expanduser())]
     if supports_enabled:
@@ -1301,10 +1424,13 @@ def slice_model(
       `out_dir`, so stale artifacts can never satisfy a new slice.
     """
     config = config or {}
+    cfg_slicer_early = config.get("slicer") if isinstance(config.get("slicer"), dict) else {}
+    backend_source = "explicit"
 
     def unavailable(msg: str) -> dict[str, Any]:
         return {
             "backend": backend,
+            "backend_source": backend_source,
             "failed": False,
             "available": False,
             "error": msg,
@@ -1313,6 +1439,14 @@ def slice_model(
 
     try:
         wanted = normalize_backend(backend)
+        if wanted == "auto":
+            try:
+                configured = normalize_backend(cfg_slicer_early.get("backend"))
+            except SlicerError:
+                configured = "auto"
+            backend_source = "config" if configured != "auto" else "auto-detected"
+        else:
+            backend_source = "explicit"
         info = get_slicer(wanted, config)
         if not info:
             return unavailable(
@@ -1428,12 +1562,14 @@ def slice_model(
                     overhang_limit_deg=overhang_limit_deg,
                     layer_height_mm=layer_height_mm,
                     flow_multiplier=flow_multiplier,
+                    command_prefix=info.get("command_prefix") or pinned.get("command_prefix") or [],
                     timeout=timeout,
                 )
                 res = _finalize_staged_outputs(stage, out_path, res)
             finally:
                 shutil.rmtree(stage, ignore_errors=True)
             res["backend"] = info_backend
+            res["backend_source"] = backend_source
             res["available"] = True
             return res
         else:
@@ -1466,12 +1602,14 @@ def slice_model(
                     supports_enabled=supports_enabled,
                     overrides=overrides,
                     layer_height_mm=layer_height_mm,
+                    command_prefix=info.get("command_prefix") or pinned.get("command_prefix") or [],
                     timeout=timeout,
                 )
                 res = _finalize_staged_outputs(stage, out_path, res)
             finally:
                 shutil.rmtree(stage, ignore_errors=True)
             res["backend"] = info_backend
+            res["backend_source"] = backend_source
             res["available"] = True
             return res
     except SlicerError as exc:
@@ -1479,6 +1617,7 @@ def slice_model(
     except Exception as exc:
         return {
             "backend": backend,
+            "backend_source": backend_source,
             "failed": True,
             "available": True,
             "error": str(exc),

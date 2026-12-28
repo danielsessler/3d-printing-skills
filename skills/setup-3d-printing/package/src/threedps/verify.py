@@ -138,11 +138,16 @@ def verify_model(
             )
             if raw_slice.get("available", True):
                 slice_result = raw_slice
-                slice_attempt = {"available": True, "backend": raw_slice.get("backend")}
+                slice_attempt = {
+                    "available": True,
+                    "backend": raw_slice.get("backend"),
+                    "backend_source": raw_slice.get("backend_source"),
+                }
             else:
                 slice_attempt = {
                     "available": False,
                     "backend": raw_slice.get("backend"),
+                    "backend_source": raw_slice.get("backend_source"),
                     "error": raw_slice.get("error"),
                 }
 

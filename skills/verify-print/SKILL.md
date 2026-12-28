@@ -59,6 +59,7 @@ Never enable supports without the user's confirmation (`brief.supports_allowed =
 - Bambu Studio/OrcaSlicer use the configured bed type (default `Textured PEI Plate`); layer height overrides the nearest compatible process profile; supports readback must match the requested on/off consent or the slice fails.
 - PrusaSlicer v1 requires explicit absolute `.ini` paths; missing presets, material mismatch, or an effective G-code config block that contradicts requested supports/infill/perimeters/layer height causes the slice to be unavailable/failed rather than a false READY.
 - Slicing is local only — never send a job to a printer.
+- `slice.backend_source` / `slice_attempt.backend_source` says why a backend was used: `explicit` (`--slicer`/brief), `config` (saved workshop config), or `auto-detected` (first detected: Bambu → Orca → Prusa). If the backend is not what the user expects, check `3dps setup detect`; switch with `3dps setup configure --backend <bambu-studio|orcaslicer|prusaslicer|auto>` or pass `--slicer` for one run. Linux AppImage/Flatpak OrcaSlicer installs are detected automatically (AppImage must be executable).
 
 ## 3. Understand the verdict
 
