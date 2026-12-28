@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "3d-printing-skills"
+OUTPUT_DIR_NAME = "3dps-output"
+IMPROVEMENT_MODES = ("ask", "auto")
 
 
 def _env_path(name: str, default: Path) -> Path:
@@ -56,6 +58,32 @@ def config_path() -> Path:
     return config_dir() / "config.json"
 
 
+def default_output_dir(model: Path) -> Path:
+    """Per-model output folder inside the shared, git-ignored 3dps-output/ folder."""
+    parent = model.parent
+    root = parent if parent.name == OUTPUT_DIR_NAME else parent / OUTPUT_DIR_NAME
+    return root / model.stem
+
+
+def prepare_output_dir(path: Path) -> Path:
+    """Create an output folder; a surrounding 3dps-output/ gets a .gitignore covering itself."""
+    path.mkdir(parents=True, exist_ok=True)
+    for folder in (path, *path.parents):
+        if folder.name == OUTPUT_DIR_NAME:
+            ignore = folder / ".gitignore"
+            if not ignore.exists():
+                ignore.write_text("*\n")
+            break
+    return path
+
+
+def improvement_mode(config: dict[str, Any]) -> str | None:
+    """The user's saved choice, or None when they have not been asked yet."""
+    defaults = config.get("defaults")
+    mode = defaults.get("improvement_mode") if isinstance(defaults, dict) else None
+    return mode if mode in IMPROVEMENT_MODES else None
+
+
 def default_config() -> dict[str, Any]:
     return {
         "schema_version": 1,
@@ -87,6 +115,7 @@ def default_config() -> dict[str, Any]:
             "efficiency_priority": "balanced",
             "material": None,
             "price_per_g": None,
+            "improvement_mode": None,
         },
     }
 

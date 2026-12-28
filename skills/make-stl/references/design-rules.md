@@ -32,6 +32,13 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 - Heuristic mass in `3dps` estimates shell+infill from mesh volume/surface area and supports from non-bridge overhang footprint; whole-job totals multiply by `quantity` and add the coupon (sliced actual when available, else heuristic of the actual coupon geometry without supports). Slice with real presets for measured grams/time; unmeasured budgets cap at CAUTION.
 - Bridges are classified separately from cantilevers: a horizontal underside supported by vertical walls on two opposing sides with span within the guideline (~20 mm) is a bridge (warning only if longer); one-sided or unsupported ceilings are overhangs requiring supports. Exact 45° chamfers pass with a 0.5° tolerance.
 
+### Hollowing without supports
+
+- Best: a pocket open at the top in print orientation, or open on a hidden side that sits on the bed with a roof the printer can bridge (≤ ~20 mm).
+- Closed cavities need a sloped or arched roof (≤45° from vertical). They cannot be cleaned or inspected and can trap moisture, so avoid them for food, wet and outdoor use.
+- Replace lost stiffness with a few ribs at the wall thickness, running along the load.
+- Cutting a window through a plate saves plastic only if it removes more infill and skin than its new edge walls add. Small lightening holes usually cost material. Compare grams before and after.
+
 ## Holes, fits and fasteners
 
 - Holes near the bed print slightly small/oval; add a small chamfer/counterbore. Vertical holes print roundest; horizontal holes in FDM sag/ovalise — use teardrops or print vertical where precision matters.
@@ -51,6 +58,15 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 - Declare moving parts and intended motion range; verify with a physical prototype/coupon when motion is critical.
 - Provide screw access and insertion paths; avoid captive parts that cannot be assembled.
 - Avoid support material inside joints, threads or moving surfaces.
+
+## Splitting a part and joining it
+
+- Good cut planes: hidden faces, natural edges, a change in cross-section. Put the cut face on the bed so both joint faces are flat.
+- **Screws**: for loaded or serviceable joints. Clearance hole in one piece (M3 → 3.4 mm); a heat-set insert (hole per insert datasheet), captive nut or self-tapping pilot hole in the other. Use at least two screws so the pieces cannot rotate, and leave ≥2 walls of material around each hole.
+- **Glue**: for unloaded or decorative joints with a large flat contact area. Cyanoacrylate or epoxy suits PLA/PETG; ABS/ASA can be solvent-welded; PA and TPU bond poorly, so prefer screws. Scuff both faces first.
+- **Alignment**: two pins, placed asymmetrically so the part fits only one way. Separately printed pins lie flat and are stronger than pins printed upright. Start at 0.1–0.2 mm clearance per side and confirm with a coupon.
+- Keep tension and peel off the joint; let shear go through pins or screws. A joint needs a physical load test like any other structural feature.
+- Splitting adds walls at the cut plus pins, so it can use more plastic when few supports were needed. Compare the summed grams.
 
 ## Material and environment
 

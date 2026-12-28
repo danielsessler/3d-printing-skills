@@ -7,7 +7,7 @@ Each case in `cases/` lists:
 - **Setup / fixtures**: files or environment needed.
 - **Expected behaviour**: must-haves (pass) and must-nots (fail).
 
-Run them manually in a fresh agent session or wire the prompts into your agent's eval harness; grade the final answer + produced artifacts (`brief.json`, `verify-report.json`, verdict, exit code). Exit codes: 0 READY/PASS, 1 CAUTION, 2 FAIL.
+Run them manually in a fresh agent session or wire the prompts into your agent's eval harness; grade the final answer + produced artifacts (`brief.json`, `3dps-output/<stem>/report.json`, verdict, exit code). Exit codes: 0 READY/PASS, 1 CAUTION, 2 FAIL.
 
 | Case | Skills | Core trap |
 | --- | --- | --- |
@@ -22,3 +22,5 @@ Run them manually in a fresh agent session or wire the prompts into your agent's
 | `09-whole-job-budget` | verify-print | quantity × per-copy + coupon; unmeasured budget/price caps at CAUTION |
 | `10-preset-validation` | setup, verify-print | wrong printer/support-filament substitution skipped (static) not READY; G-code readback |
 | `11-string-booleans-calibration` | verify-print, setup | string `"false"` bools, invalid brief/calibration rejected cleanly, flow vs shrinkage semantics |
+| `12-split-and-improvements` | setup, verify-print, make-stl | split suggestion needs consent even in auto; savings reported; no extra report files |
+| `13-unneeded-material` | verify-print, make-stl | asks about purposeless features, hollows only with a net saving, invents nothing |

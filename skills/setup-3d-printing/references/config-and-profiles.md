@@ -54,7 +54,8 @@ Environment variable names must start with a letter (shell limitation), hence `T
     "supports_allowed": false,
     "efficiency_priority": "balanced",
     "material": "pla",
-    "price_per_g": null
+    "price_per_g": null,
+    "improvement_mode": "ask"
   }
 }
 ```
@@ -62,6 +63,7 @@ Environment variable names must start with a letter (shell limitation), hence `T
 Notes:
 - `printer.bed_mm` is derived from the selected machine preset's `printable_area` and `printable_height` (fallback `[220, 220, 250]`).
 - `slicer.presets` are real preset names from the installed slicer. `slicer.filaments` maps each supported material to a compatible filament preset; `verify` uses it when the brief material changes, or auto-selects another compatible one.
+- `defaults.improvement_mode` is `ask`, `auto`, or `null` (not chosen yet, treated as `ask`). Set it with `3dps setup preferences --improvements ask|auto`.
 - `calibration.*` overrides engine defaults (clearances by fit kind, overhang limit, etc.).
 - No config file yet? `verify` and `make-stl` still work with generic defaults (`[220,220,250]` bed, no slice → max `PASS (static)`).
 

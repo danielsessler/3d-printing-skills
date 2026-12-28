@@ -10,6 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .paths import prepare_output_dir
+
 _ALLOWED_SUFFIXES = {".stl", ".obj", ".ply", ".3mf"}
 _FIT_KINDS = {"press", "snug", "removable", "sliding", "rotating"}
 
@@ -93,7 +95,7 @@ def _build_coupon(include_overhangs: bool = True):
     return coupon, meta
 
 
-def generate_coupon(out_path: str | Path, *, include_overhangs: bool = True) -> dict[str, Any]:
+def generate_coupon(out_path: str | Path, *, include_overhangs: bool = True, legend: bool = True) -> dict[str, Any]:
     """Generate a small calibration coupon STL (100 × 60 × ~20 mm).
 
     Features:
@@ -108,7 +110,7 @@ def generate_coupon(out_path: str | Path, *, include_overhangs: bool = True) -> 
     if out.exists() and out.is_dir():
         raise ValueError(f"Coupon output path is a directory: {out}")
     coupon, meta = _build_coupon(include_overhangs)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    prepare_output_dir(out.parent)
     coupon.export(str(out))
     info = {
         "file": str(out.resolve()),
@@ -125,9 +127,10 @@ def generate_coupon(out_path: str | Path, *, include_overhangs: bool = True) -> 
         ],
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
-    sidecar = out.with_suffix(".json")
-    sidecar.write_text(json.dumps(info, indent=2) + "\n")
-    info["sidecar"] = str(sidecar)
+    if legend:
+        sidecar = out.with_suffix(".json")
+        sidecar.write_text(json.dumps(info, indent=2) + "\n")
+        info["sidecar"] = str(sidecar)
     return info
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "3dps"
-version = "0.1.0"
+version = "0.2.0"
 description = "Shared engine for 3D-printing agent skills: print briefs, static printability checks, use-case rules, slicer adapters, material-saving estimates, coupons."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,6 +17,7 @@ dependencies = [
     "scipy>=1.14",
     "rtree>=1.2",
     "lxml>=5",
+    "pillow>=10.1",
     "printlint @ git+https://github.com/saphid/printlint@v0.7.0",
 ]
 

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .paths import IMPROVEMENT_MODES
 
 
 def _positive_int_arg(value: str) -> int:
@@ -106,6 +107,13 @@ def _cmd_setup(args: argparse.Namespace) -> int:
                 print(f"Filaments mapped: {sorted(data['filaments'].keys())}")
                 if data.get("note"):
                     print(f"Note: {data['note']}")
+            return 0
+        if args.setup_action == "preferences":
+            data = setup_logic.preferences(improvements=args.improvements)
+            if args.json:
+                _print_json(data)
+            else:
+                print(f"Improvements: {data['improvement_mode'] or 'not chosen yet (treated as ask)'}")
             return 0
         if args.setup_action == "presets":
             data = setup_logic.preset_listing(args.backend, kind=args.kind, match=args.match)
@@ -252,6 +260,7 @@ if __name__ == "__main__":
 def _cmd_verify(args: argparse.Namespace) -> int:
     from . import paths as pths
     from .brief import load_brief, normalize_brief, save_brief
+    from .report import render_summary
     from .verify import verify_model
 
     config = pths.load_config()
@@ -260,7 +269,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print(f"error: model file not found: {file_path}", file=sys.stderr)
         return 2
     resolved_input = file_path.resolve()
-    out_dir = Path(args.out) if args.out else resolved_input.parent / f"{resolved_input.stem}.verify"
+    out_dir = Path(args.out) if args.out else pths.default_output_dir(resolved_input)
     if out_dir.exists() and not out_dir.is_dir():
         print(f"error: output path exists and is not a directory: {out_dir}", file=sys.stderr)
         return 2
@@ -272,6 +281,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             brief = load_brief(args.brief)
         else:
             candidates = [resolved_input.parent / "brief.json", out_dir / "brief.json"]
+            if not args.out:
+                # Briefs saved by versions that wrote <stem>.verify/ may hold a safety gate.
+                candidates.append(resolved_input.parent / f"{resolved_input.stem}.verify" / "brief.json")
             existing = next((c for c in candidates if c.is_file()), None)
             if existing is not None:
                 brief = load_brief(existing)
@@ -303,7 +315,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    out_dir.mkdir(parents=True, exist_ok=True)
+    pths.prepare_output_dir(out_dir)
     if not brief_supplied and discovered is None:
         save_brief(brief, out_dir / "brief.json")
 
@@ -313,7 +325,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             brief,
             config,
             out_dir=out_dir,
-            preview=not args.no_preview,
+            preview=args.preview,
+            renders=args.renders,
             slice_enabled=not args.no_slice,
             slicer_backend=args.slicer,
             timeout=args.timeout,
@@ -326,42 +339,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     if args.json:
         _print_json(report)
     else:
-        print(f"Verdict: {verdict}")
-        print(f"File: {report['file']}")
-        print(f"Material: {report['material']} · use case: {report['brief']['use_case']}")
-        counts = report["counts"]
-        print(
-            f"Findings: {counts['errors']} error(s), {counts['warnings']} warning(s), "
-            f"{counts['gates']} safety gate(s), {counts['info']} note(s)"
-        )
-        order = {"error": 0, "gate": 1, "warning": 2, "info": 3}
-        for f in sorted(report["findings"], key=lambda x: order.get(x["severity"], 9)):
-            if f["severity"] == "info" and not args.verbose:
-                continue
-            print(f"  [{f['severity'].upper()}] {f['id']}: {f['message']}")
-            if f.get("fix"):
-                print(f"    fix: {f['fix']}")
-        mr = report.get("material_report", {})
-        est = mr.get("estimated", {})
-        print(
-            f"Estimated material (decisions): {est.get('total_g')} g "
-            f"(part {est.get('part_g')} g, supports {est.get('support_g')} g, coupon {est.get('coupon_g')} g), "
-            f"time ~{est.get('time_min')} min [heuristic]"
-        )
-        if mr.get("sliced"):
-            sl = mr["sliced"]
-            print(
-                f"Sliced (per copy): {sl.get('total_g')} g, {sl.get('time_min')} min · "
-                f"job total: {sl.get('job_total_g')} g, {sl.get('job_time_min')} min "
-                f"(quantity {sl.get('quantity')}, coupon {sl.get('coupon_g')} g; supports={sl.get('supports_enabled')})"
-            )
-        if report.get("slice_attempt") and not report["slice_attempt"].get("available", True):
-            print(f"Slicer: {report['slice_attempt'].get('error')}")
-        if report.get("coupon", {}).get("recommended"):
-            print("Test coupon recommended: " + "; ".join(report["coupon"].get("reasons", [])[:2]))
-        print(f"Reports: {report['reports']['markdown']} · {report['reports']['json']}")
-        if report.get("preview"):
-            print(f"Preview: {report['preview']}")
+        print(render_summary(report, verbose=args.verbose))
     if verdict.startswith("FAIL"):
         return 2
     if verdict.startswith("CAUTION"):
@@ -475,6 +453,10 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--bed-type", help="Slicer build-plate type (Bambu/Orca), e.g. 'Textured PEI Plate'")
     q.add_argument("--json", action="store_true")
     q.set_defaults(func=_cmd_setup)
+    q = setup_sub.add_parser("preferences", help="Show or save how improvements are applied.")
+    q.add_argument("--improvements", choices=IMPROVEMENT_MODES, help="ask: user picks each fix; auto: agent applies safe fixes")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=_cmd_setup)
     q = setup_sub.add_parser("presets", help="List available slicer presets (machine/process/filament).")
     q.add_argument("--backend", default="bambu-studio")
     q.add_argument("--kind", choices=["machine", "process", "filament"])
@@ -501,8 +483,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("verify", help="Verify printability: static checks, use-case rules, optional slicing.")
     p.add_argument("file", help="STL, 3MF, OBJ, PLY or STEP file")
     p.add_argument("--brief", help="print-brief.json path")
-    p.add_argument("--out", help="Output folder (default: <file-dir>/<stem>.verify/)")
-    p.add_argument("--no-preview", action="store_true")
+    p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, git-ignored)")
+    p.add_argument("--preview", action=argparse.BooleanOptionalAction, default=False, help="Also write preview.svg")
+    p.add_argument("--renders", action=argparse.BooleanOptionalAction, default=True, help="Draw changes.jpg/.svg comparing the versions of the part")
     p.add_argument("--no-slice", action="store_true", help="Static checks only (never upgrades to READY)")
     p.add_argument("--slicer", help="bambu-studio | orcaslicer | prusaslicer | auto")
     p.add_argument("--timeout", type=_positive_int_arg, default=180)
@@ -514,7 +497,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_verify)
 
     p = sub.add_parser("coupon", help="Generate a calibration/test coupon STL.")
-    p.add_argument("--out", required=True)
+    p.add_argument("--out", default="3dps-output/coupon.stl", help="Default: ./3dps-output/coupon.stl (git-ignored)")
     p.add_argument("--no-overhangs", action="store_true")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_coupon)
