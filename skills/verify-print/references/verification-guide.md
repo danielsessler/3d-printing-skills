@@ -32,7 +32,7 @@ A safety gate always prevents READY and adds a `gate` finding. Unreadable files 
 
 ## printlint cross-check
 
-`printlint check` (MIT, pinned v0.7.0) runs with mapped printer/material profiles, nozzle, layer height and bed (non-STL inputs are linted from the normalized STL). Its failed findings are merged, de-duplicated only against the exact equivalent 3dps finding (e.g. P001 vs `MESH-001`, P005 vs `SUP-*` or a calibrated overhang limit). Profile limits: printlint natively models PLA/PETG/ABS/ASA/TPU; PA/PC fall back to PETG/ABS profiles with a note. Unsupported printer names use `generic` + explicit bed (Ender-3/Voron names map to their profiles). A printlint execution error is reported as `LINT-ERR` warning (CAUTION), never hidden; missing printlint is recorded as unavailable.
+`printlint check` (MIT, pinned v0.7.0) runs with mapped printer/material profiles, nozzle, layer height and bed (non-STL inputs are linted from the normalized STL). Its failed findings are merged, de-duplicated only against the exact equivalent 3dps finding (e.g. P001 vs `MESH-001`, P005 vs `SUP-*` or a calibrated overhang limit). Profile limits: printlint natively models PLA/PETG/ABS/ASA/TPU; PA/PC fall back to PETG/ABS profiles with a note. Unsupported printer names use `generic` + explicit bed (Ender-3/Voron names map to their profiles). When the brief allows supports and the part needs them, printlint runs with `--supports`, so its overhang/island findings (P005/P007) become warnings. A printlint execution error is reported as `LINT-ERR` warning (CAUTION), never hidden; missing printlint is recorded as unavailable.
 
 ## Sliced verification
 
