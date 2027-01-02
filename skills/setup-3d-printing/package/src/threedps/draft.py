@@ -2,13 +2,15 @@
 
 draw_ideas() compares different solutions in one picture. draw_draft() shows the
 chosen one in use, cut open, with marked sizes, and as a 3D view to turn around.
-Shapes can be build123d objects, trimesh meshes or model files.
+Shapes can be build123d objects, trimesh meshes or model files. A part printed in
+several pieces is a mapping such as {"body": body, "lid": lid}.
 """
 
 from __future__ import annotations
 
 import html
 import json
+import re
 import textwrap
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -17,30 +19,50 @@ from typing import Any
 
 import numpy as np
 
+from .helpers import as_mesh
 from .preview import _basis
-from .timeline import _draw, _font, _plain
+from .printability import describe, rate
+from .timeline import _draw, _font, _lighter, _plain
 
 NOTICE = "DRAFT — NOT VERIFIED"
 FRONTS = ("-y", "+y", "-x", "+x")
+# How the main pictures look at the part, and the name of that view.
+VIEWS = {
+    "above": "front, from above",
+    "below": "front, from below",
+    "straight": "straight from the front",
+    "top": "straight from the top",
+}
 MAX_IDEAS = 4
 
-_PART = (240, 120, 40)
-_AROUND = ((112, 128, 150), (212, 216, 222), (150, 172, 160), (188, 172, 202))
+_PRINTED = ((240, 120, 40), (252, 190, 110), (186, 76, 24), (250, 214, 160))
+_BOUGHT = ((38, 148, 140), (120, 190, 120))
+_AROUND = ((112, 128, 150), (206, 211, 219), (178, 160, 196), (196, 186, 160), (150, 184, 208), (214, 178, 184))
 _KNOWN, _GUESS = "#1f3a8a", "#c81e1e"
+_RATING = {"easy": "#15803d", "needs care": "#b45309", "hard": "#c81e1e"}
 _SMALL, _GAP, _MARGIN = 240, 12, 16
 _BIG = 2 * _SMALL + _GAP
 _MAX_FACES = 60_000
+_TOO_MANY_FACES = 400_000
 _MAX_FACES_3D = 24_000
+_OVERLAP_MM3 = 50.0
 
 
 @dataclass
 class Idea:
-    """One rough solution for the idea picture."""
+    """One rough solution for the idea picture, which adds the letters A to D by itself.
+
+    bought are the things to buy that belong to the solution, such as a board or
+    a tube; around are stand-ins for what it is used with. cut adds a picture cut
+    open there, for ideas that differ on the inside.
+    """
 
     name: str
     part: Any
     note: str = ""
     around: Mapping[str, Any] = field(default_factory=dict)
+    bought: Mapping[str, Any] = field(default_factory=dict)
+    cut: tuple[str, float] | None = None
 
 
 @dataclass
@@ -63,51 +85,13 @@ class Mark:
         return f"{length:.1f} mm {self.text}".strip() + (" (guess)" if self.guess else "")
 
 
-def _mesh(shape: Any):
-    """Any supported shape as one mesh in mm."""
-    import trimesh
-
-    from .mesh import load_mesh
-
-    if isinstance(shape, (str, Path)):
-        return load_mesh(shape)
-    if isinstance(shape, trimesh.Trimesh):
-        return shape.copy()
-    if isinstance(shape, (list, tuple)):
-        return trimesh.util.concatenate([_mesh(s) for s in shape])
-    if hasattr(shape, "tessellate"):
-        points, triangles = shape.tessellate(0.1, 0.3)
-        mesh = trimesh.Trimesh([(p.X, p.Y, p.Z) for p in points], triangles)
-        if len(mesh.faces):
-            return mesh
-    raise ValueError(f"Cannot draw {type(shape).__name__}: pass a build123d solid, a trimesh mesh or a model file")
-
-
-def _lighter(mesh, max_faces: int):
-    """Coarser copy with at most max_faces when possible, otherwise the best attempt."""
-    import manifold3d
-    import trimesh
-
-    if len(mesh.faces) <= min(max_faces, 3000) or not mesh.is_volume:
-        return mesh
-    solid = manifold3d.Manifold(
-        manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
-    )
-    if solid.status() != manifold3d.Error.NoError:
-        return mesh
-    best = mesh
-    for tolerance in (0.02, 0.1, 0.3):
-        raw = solid.simplify(tolerance).to_mesh()
-        best = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3], np.asarray(raw.tri_verts))
-        if len(best.faces) <= max_faces:
-            break
-    return best
-
-
-def _drawable(shape: Any):
-    mesh = _lighter(_mesh(shape), _MAX_FACES)
-    if len(mesh.faces) > _MAX_FACES:
-        raise ValueError("Model is too detailed to draw; use a simpler draft shape.")
+def _drawable(shape: Any, name: str = ""):
+    mesh = _lighter(as_mesh(shape), _MAX_FACES)
+    if len(mesh.faces) > _TOO_MANY_FACES:
+        raise ValueError(
+            f"{name or 'The part'} is too detailed to draw: {len(mesh.faces):,} triangles, the limit is {_TOO_MANY_FACES:,}. "
+            "Use fewer steps or copies."
+        )
     return mesh
 
 
@@ -123,9 +107,18 @@ def _directions(front: str) -> dict[str, np.ndarray]:
     return {
         "front, from above": 1.2 * ahead + 0.9 * side + 0.9 * up,
         "back, from above": -1.2 * ahead - 0.9 * side + 0.9 * up,
+        "straight from the front": ahead,
         "front, from below": 1.2 * ahead + 0.9 * side - 0.9 * up,
-        "back, from below": -1.2 * ahead - 0.9 * side - 0.9 * up,
     }
+
+
+def _main_direction(front: str, view: str) -> np.ndarray:
+    if view not in VIEWS:
+        raise ValueError(f"view must be one of {', '.join(VIEWS)}, got {view!r}")
+    if view == "top":
+        # A hair towards the front, so that the front is at the bottom of the picture.
+        return np.array([0.0, 0.0, 1.0]) + 1e-4 * _directions(front)["straight from the front"]
+    return _directions(front)[VIEWS[view]]
 
 
 def _room_for(mesh, marks: list[Mark]):
@@ -151,23 +144,129 @@ def _span(mesh, direction: np.ndarray) -> float:
     return float(max(np.ptp(mesh.vertices @ right), np.ptp(mesh.vertices @ up), 1e-6))
 
 
-def _scene(part, around: list[Any]):
-    """Part and its surroundings as one mesh with a colour per face."""
+Layer = tuple[str, Any, tuple[int, int, int]]  # name, mesh, colour
+
+
+def _named(part: Any) -> Mapping[str, Any]:
+    named = part if isinstance(part, Mapping) else {"": part}
+    if not named:
+        raise ValueError("The part has no pieces")
+    return named
+
+
+def _pieces(part: Any, colors: Mapping[str, tuple[int, int, int]] | None = None) -> list[Layer]:
+    """The printed part, or its pieces in different shades."""
+    named = _named(part)
+    colors = colors or _colors(list(named), [], [])
+    return [(name, _drawable(s, name), colors[name]) for name, s in named.items()]
+
+
+def _whole(pieces: list[Layer]):
     import trimesh
 
-    items = [(part, _PART), *((m, _AROUND[i % len(_AROUND)]) for i, m in enumerate(around))]
-    colors = np.vstack([np.tile(np.array(c, dtype=float), (len(m.faces), 1)) for m, c in items])
-    return trimesh.util.concatenate([m for m, _ in items]), colors
+    return pieces[0][1] if len(pieces) == 1 else trimesh.util.concatenate([mesh for _, mesh, _ in pieces])
+
+
+def _shades(color: str | None) -> list[tuple[int, int, int]]:
+    """Shades for the printed pieces, kept away from pure black and white so that the shape shows."""
+    from PIL import ImageColor
+
+    if color is None:
+        return list(_PRINTED)
+    base = np.array(ImageColor.getrgb(color)[:3], dtype=float) / 255 * 170 + 72
+    return [tuple(int(v) for v in np.clip(base * f, 30, 250)) for f in (1.0, 0.8, 1.18, 0.65)]
+
+
+def _colors(
+    printed: list[str],
+    bought: list[str],
+    around: list[str],
+    color: str | None = None,
+    chosen: Mapping[str, str] | None = None,
+) -> dict[str, tuple[int, int, int]]:
+    """One colour per name, so the same thing looks the same in every idea."""
+    colors: dict[str, tuple[int, int, int]] = {}
+    for names, palette in ((printed, _shades(color)), (bought, _BOUGHT), (around, _AROUND)):
+        for i, name in enumerate(dict.fromkeys(names)):
+            colors.setdefault(name, palette[i % len(palette)])
+    for name, color in (chosen or {}).items():
+        if name not in colors:
+            raise ValueError(f"colors names {name!r}, which is none of: {', '.join(n for n in colors if n)}")
+        colors[name] = _shades(color)[0]
+    return colors
+
+
+def _overlaps(pieces: list[Layer], others: list[Layer], *, among_pieces: bool = True) -> list[str]:
+    """Things that are drawn inside each other, which is hard to see in a picture.
+
+    Pieces of a rough idea may plug into each other without the gaps worked out.
+    """
+    import manifold3d
+
+    def solid(mesh):
+        if not mesh.is_volume:
+            return None
+        made = manifold3d.Manifold(
+            manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
+        )
+        return made if made.status() == manifold3d.Error.NoError else None
+
+    layers = [(name or "the part", solid(mesh)) for name, mesh, _ in [*pieces, *others]]
+    found = []
+    for i, (name, mine) in enumerate(layers[: len(pieces)]):
+        for other, theirs in layers[i + 1 if among_pieces else len(pieces) :]:
+            if mine is not None and theirs is not None:
+                volume = float((mine ^ theirs).volume())
+                if volume > _OVERLAP_MM3:
+                    found.append(f"{name} and {other} overlap by {volume / 1000:.1f} cm³")
+    return found
+
+
+def _scene(layers: list[Layer]):
+    """Several meshes as one, with a colour per face."""
+    import trimesh
+
+    colors = np.vstack([np.tile(np.array(c, dtype=float), (len(m.faces), 1)) for _, m, c in layers])
+    return trimesh.util.concatenate([m for _, m, _ in layers]), colors
+
+
+def _legend(entries: list[tuple[tuple, str]], width: int) -> list[list[tuple]]:
+    """Rows of (x, colour, text) that fit into the picture."""
+    rows: list[list[tuple]] = [[]]
+    x = 0.0
+    for color, text in dict.fromkeys(entries):
+        text = _plain(text)
+        needed = 18 + _font(12).getlength(text) + 16
+        if rows[-1] and x + needed > width:
+            rows.append([])
+            x = 0.0
+        rows[-1].append((x, color, text))
+        x += needed
+    return rows
+
+
+def _entries(pieces: list[Layer], bought: list[Layer], around: list[Layer]) -> list[tuple[tuple, str]]:
+    return [
+        *((color, f"{name} (printed)" if name else "printed") for name, _, color in pieces),
+        *((color, f"{name} (to buy)") for name, _, color in bought),
+        *((color, name) for name, _, color in around),
+    ]
+
+
+def _draw_head(pen, title: str, line: str, rows: list[list[tuple]]) -> None:
+    pen.text((_MARGIN, 10), _plain(title), font=_font(19), fill="#111111")
+    pen.text((_MARGIN, 35), _plain(line), font=_font(12), fill="#555555")
+    for n, row in enumerate(rows):
+        for x, color, text in row:
+            left, top = _MARGIN + x, 55 + 18 * n
+            pen.rectangle((left, top + 2, left + 11, top + 13), fill=color, outline="#555555")
+            pen.text((left + 17, top), text, font=_font(12), fill="#333333")
 
 
 def _view(mesh, colors: np.ndarray, direction: np.ndarray, size: int, scale: float):
     from PIL import Image
 
     return Image.fromarray(_draw(mesh, colors, direction, scale, size=size))
-
-
-def _part_colors(mesh) -> np.ndarray:
-    return np.tile(np.array(_PART, dtype=float), (len(mesh.faces), 1))
 
 
 def _parse_cut(cut: tuple[str, float], part, front: str) -> tuple[np.ndarray, float]:
@@ -205,33 +304,64 @@ def _section(mesh, axis: int, position: float, right: np.ndarray, up: np.ndarray
     return unary_union(shapes)
 
 
-def _cut_tile(part, around: list[Any], cut: tuple[str, float], front: str, size: int, marks: list[Mark] | None = None):
-    """Picture of the part cut open, plus a function that maps points onto it."""
-    from PIL import Image, ImageDraw
-
+def _cut_plane(part, cut: tuple[str, float], front: str) -> tuple[np.ndarray, float, np.ndarray, np.ndarray]:
+    """Viewing direction and position of a cut, and the directions right and up in its picture."""
     direction, position = _parse_cut(cut, part, front)
     axis = int(np.argmax(np.abs(direction)))
     hint = np.array([0.0, 1.0, 0.0]) if axis == 2 else np.array([0.0, 0.0, 1.0])
     right, up, _ = _basis(direction, hint)
+    return direction, position, right, up
+
+
+def _cut_tile(
+    part,
+    layers: list[Layer],
+    cut: tuple[str, float],
+    front: str,
+    size: int,
+    marks: list[Mark] | None = None,
+    scale: float | None = None,
+    width: int | None = None,
+):
+    """Layers cut open around the part, later ones on top, plus a function that maps points onto it."""
+    from PIL import Image, ImageDraw
+
+    direction, position, right, up = _cut_plane(part, cut, front)
+    axis = int(np.argmax(np.abs(direction)))
     outline = _room_for(part, marks or []).vertices
     x, y = outline @ right, outline @ up
     middle = ((x.min() + x.max()) / 2, (y.min() + y.max()) / 2)
-    scale = size * 0.74 / max(np.ptp(x), np.ptp(y), 1e-6)
+    width = width or size
+    scale = scale or 0.74 / max(np.ptp(x) / width, np.ptp(y) / size, 1e-6)
 
     def place(point: Any) -> tuple[float, float]:
         point = np.asarray(point, dtype=float)
-        return size / 2 + (point @ right - middle[0]) * scale, size / 2 - (point @ up - middle[1]) * scale
+        return width / 2 + (point @ right - middle[0]) * scale, size / 2 - (point @ up - middle[1]) * scale
 
-    big = Image.new("RGB", (size * 2, size * 2), (247, 248, 250))
+    # What lies behind the cut, in pale colours, so that the cut pieces do not seem to float.
+    behind = []
+    for name, mesh, color in layers:
+        rest = mesh.slice_plane(direction * (position * direction[axis]), -direction)
+        if rest is not None and len(rest.faces):
+            behind.append((name, rest, color))
+    big = Image.new("RGB", (width * 2, size * 2), (247, 248, 250))
+    if behind:
+        scene, colors = _scene(behind)
+        hint = np.array([0.0, 1.0, 0.0]) if axis == 2 else None
+        square = max(width, size)
+        drawn = _draw(scene, colors, direction, scale, size=square, center=middle, up_hint=hint)
+        pale = 247 - (247 - drawn.astype(float)) * 0.28
+        left, top = (square - width) // 2, (square - size) // 2
+        view = Image.fromarray(pale.astype(np.uint8)).crop((left, top, left + width, top + size))
+        big.paste(view.resize(big.size, Image.LANCZOS))
     pen = ImageDraw.Draw(big)
-    layers = [(m, _AROUND[i % len(_AROUND)]) for i, m in enumerate(around)]
-    for mesh, color in [*layers, (part, _PART)]:
+    for _, mesh, color in layers:
         shape = _section(mesh, axis, position, right, up)
         for polygon in getattr(shape, "geoms", [shape]):
             if polygon.is_empty:
                 continue
             rings = [
-                [(size + (u - middle[0]) * scale * 2, size - (v - middle[1]) * scale * 2) for u, v in ring.coords]
+                [(width + (u - middle[0]) * scale * 2, size - (v - middle[1]) * scale * 2) for u, v in ring.coords]
                 for ring in (polygon.exterior, *polygon.interiors)
             ]
             mask = Image.new("L", big.size, 0)
@@ -242,7 +372,7 @@ def _cut_tile(part, around: list[Any], cut: tuple[str, float], front: str, size:
             big.paste(color, mask=mask)
             for ring in rings:
                 pen.line(ring, fill=(52, 58, 68), width=2)
-    return big.resize((size, size), Image.LANCZOS), place
+    return big.resize((width, size), Image.LANCZOS), place
 
 
 def _caption(pen, x: float, y: float, text: str) -> None:
@@ -257,6 +387,7 @@ def _draw_marks(tile, marks: list[Mark], place) -> None:
     from PIL import ImageDraw
 
     pen, font = ImageDraw.Draw(tile), _font(14)
+    pixels = np.asarray(tile).astype(int)
     lines = [(np.array(place(m.start)), np.array(place(m.end))) for m in marks]
     # Labels keep clear of the tile's caption, all lines and each other.
     taken = [(0, 0, 130, 24)]
@@ -282,13 +413,26 @@ def _draw_marks(tile, marks: list[Mark], place) -> None:
             sx = min(max(sx, 4), max(tile.width - width - 4, 4))
             sy = min(max(sy, 4), tile.height - height - 4)
             boxes.append((sx, sy, sx + width, sy + height))
-        box = min(boxes, key=lambda candidate: sum(_overlap(candidate, other) for other in taken))
+        # Covering another label is worst, drifting away from its line is bad, covering the drawing is a pity.
+        empty = np.abs(pixels - pixels[1, 1]).sum(axis=2) < 12
+
+        def cost(candidate) -> float:
+            x0, y0, x1, y1 = (int(v) for v in candidate)
+            away = max(left - x1, x0 - right, 0) + max(top - y1, y0 - bottom, 0)
+            crossed = 4 * sum(_overlap(candidate, other) for other in taken)
+            return crossed + 40 * max(away - 12, 0) + 0.5 * float((~empty[y0:y1, x0:x1]).sum())
+
+        box = min(boxes, key=cost)
         taken.append(box)
         pen.text(box[:2], text, font=font, fill=color, stroke_width=3, stroke_fill="white")
 
 
 def _size_text(mesh) -> str:
     return " × ".join(f"{v:.0f}" for v in mesh.extents) + " mm"
+
+
+def _rating_text(rating: dict[str, Any]) -> str:
+    return describe(rating) + (": " + rating["reasons"][0] if rating["reasons"] else "")
 
 
 def _output(folder: str | Path) -> Path:
@@ -298,52 +442,105 @@ def _output(folder: str | Path) -> Path:
 
 
 def draw_ideas(
-    folder: str | Path, ideas: list[Idea], *, title: str = "Ideas", front: str = "-y", below: bool = False
-) -> dict[str, str]:
-    """Write ideas.jpg: every idea alone and, when it has surroundings, in use.
+    folder: str | Path,
+    ideas: list[Idea],
+    *,
+    title: str = "Ideas",
+    front: str = "-y",
+    view: str = "above",
+    part_view: str | None = None,
+    color: str | None = None,
+    colors: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Write ideas.jpg: every idea alone, in use when it has surroundings, and cut open when it has a cut.
 
-    below looks up from underneath, for parts under a desk, shelf or ceiling.
+    Each idea also gets a rough rating of how hard it is to print, with plastic and time.
+
+    view "below" looks up from underneath, for parts under a desk, shelf or
+    ceiling; "top" and "straight" look at flat things such as signs and cutters.
+    part_view is a different view for the row that shows the part alone.
+    color is the colour the user wants to print in, such as "white" or "#2f6b4f";
+    colors sets single things or pieces by name, such as {"plant": "green", "lid": "black"}.
     """
     from PIL import Image, ImageDraw
 
     if not 2 <= len(ideas) <= MAX_IDEAS:
         raise ValueError(f"Compare 2 to {MAX_IDEAS} ideas, got {len(ideas)}; for a single solution use draw_draft")
-    direction = _directions(front)["front, from below" if below else "front, from above"]
-    parts = [_drawable(i.part) for i in ideas]
-    scenes = [
-        _scene(part, [_drawable(s) for s in idea.around.values()]) if idea.around else None
-        for part, idea in zip(parts, ideas)
-    ]
-    size = _SMALL if len(ideas) == 4 else 324
-    # One scale per row, so the ideas can be compared by eye.
-    part_scale = (size - 30) / max(_span(p, direction) for p in parts)
-    used = [s for s in scenes if s]
-    scene_scale = (size - 24) / max(_span(m, direction) for m, _ in used) if used else 1.0
+    direction = _main_direction(front, view)
+    alone_direction = _main_direction(front, part_view or view)
+    colors = _colors(
+        [n for i in ideas for n in _named(i.part)],
+        [n for i in ideas for n in i.bought],
+        [n for i in ideas for n in i.around],
+        color,
+        colors,
+    )
+    pieces = [_pieces(i.part, colors) for i in ideas]
+    bought = [[(n, _drawable(s, n), colors[n]) for n, s in i.bought.items()] for i in ideas]
+    around = [[(n, _drawable(s, n), colors[n]) for n, s in i.around.items()] for i in ideas]
+    parts = [_whole(p) for p in pieces]
+    alone = [_scene([*p, *b]) for p, b in zip(pieces, bought)]
+    used = [_scene([*p, *b, *a]) if a else None for p, b, a in zip(pieces, bought, around)]
+    size = 300 if len(ideas) == 4 else 340
+    # One scale per row, so the ideas can be compared by eye. Much smaller ones are enlarged and say so.
+    spans = [_span(m, alone_direction) for m, _ in alone]
+    enlarged = [max(spans) / span > 2.0 for span in spans]
+    alone_scales = [(size - 30) / max(spans) * (min(max(spans) / span, 3.0) if big else 1.0) for span, big in zip(spans, enlarged)]
+    used_scale = (size - 24) / max((_span(u[0], direction) for u in used if u), default=1.0)
+    cut_spans = []
+    for part, idea in zip(parts, ideas):
+        if idea.cut:
+            _, _, right, up = _cut_plane(part, idea.cut, front)
+            cut_spans.append(max(np.ptp(part.vertices @ right), np.ptp(part.vertices @ up)))
+    cut_scale = size * 0.8 / max(cut_spans, default=1.0)
 
-    notes = [textwrap.wrap(_plain(i.note), size // 7) for i in ideas]
-    caption = 46 + 16 * max(len(n) for n in notes)
     width = 2 * _MARGIN + len(ideas) * (size + _GAP) - _GAP
-    height = 62 + caption + size + (_GAP + size if used else 0) + _MARGIN
+    groups = [_entries(*layers) for layers in zip(pieces, bought, around)]
+    rows = _legend([e for group in groups for e in group], width - 2 * _MARGIN)
+    ratings = [rate(i.part) for i in ideas]
+    notes = [
+        [(line, "#333333") for line in textwrap.wrap(_plain(idea.note), size // 7)]
+        + [(line, _RATING[r["level"]]) for line in textwrap.wrap(_plain(_rating_text(r)), size // 7)]
+        for idea, r in zip(ideas, ratings)
+    ]
+    top = 64 + 18 * len(rows)
+    caption = 46 + 16 * max(len(n) for n in notes)
+    height = top + caption + size + (_GAP + size) * (any(used) + bool(cut_spans)) + _MARGIN
     canvas = Image.new("RGB", (width, height), "white")
     pen = ImageDraw.Draw(canvas)
-    legend = "orange = printed" + (" · grey = simple stand-ins for the things around it" if used else "")
-    pen.text((_MARGIN, 10), _plain(title), font=_font(19), fill="#111111")
-    pen.text((_MARGIN, 35), _plain(f"ROUGH IDEAS — NOT VERIFIED · {legend}"), font=_font(12), fill="#555555")
+    _draw_head(pen, title, "ROUGH IDEAS — NOT VERIFIED", rows)
     for i, idea in enumerate(ideas):
-        x, y = _MARGIN + i * (size + _GAP), 62
-        pen.text((x, y), _plain(f"{chr(65 + i)}  {idea.name}"), font=_font(16), fill="#111111")
-        pen.text((x, y + 22), _plain(_size_text(parts[i])), font=_font(12), fill="#777777")
-        for n, line in enumerate(notes[i]):
-            pen.text((x, y + 39 + 16 * n), line, font=_font(12), fill="#333333")
+        x, y = _MARGIN + i * (size + _GAP), top
+        # The letter is added here; drop one that is already part of the name.
+        letter = chr(65 + i)
+        name = re.sub(rf"^{letter}\s*[:.)–-]?\s+(?=\S)", "", idea.name)
+        pen.text((x, y), _plain(f"{letter}  {name}"), font=_font(16), fill="#111111")
+        # The size is compared with the print bed, so it leaves out what is bought.
+        printed = _size_text(parts[i]) + (" printed" if idea.bought else "")
+        pen.text((x, y + 22), _plain(printed), font=_font(12), fill="#777777")
+        for n, (line, ink) in enumerate(notes[i]):
+            pen.text((x, y + 39 + 16 * n), line, font=_font(12), fill=ink)
         y += caption
-        canvas.paste(_view(parts[i], _part_colors(parts[i]), direction, size, part_scale), (x, y))
-        if scenes[i]:
+        canvas.paste(_view(*alone[i], alone_direction, size, alone_scales[i]), (x, y))
+        if enlarged[i]:
+            _caption(pen, x, y, "enlarged")
+        if used[i]:
             y += size + _GAP
-            canvas.paste(_view(*scenes[i], direction, size, scene_scale), (x, y))
+            canvas.paste(_view(*used[i], direction, size, used_scale), (x, y))
             _caption(pen, x, y, "in use")
+        if idea.cut:
+            y = height - _MARGIN - size
+            layers = [*around[i], *bought[i], *pieces[i]]
+            canvas.paste(_cut_tile(parts[i], layers, idea.cut, front, size, scale=cut_scale)[0], (x, y))
+            _caption(pen, x, y, "cut open")
     out = _output(folder) / "ideas.jpg"
     canvas.save(out, quality=90)
-    return {"jpg": str(out)}
+    warnings = [
+        f"{chr(65 + i)}: {text}"
+        for i in range(len(ideas))
+        for text in _overlaps(pieces[i], [*bought[i], *around[i]], among_pieces=False)
+    ]
+    return {"jpg": str(out), "warnings": warnings, "printing": {chr(65 + i): r for i, r in enumerate(ratings)}}
 
 
 def draw_draft(
@@ -352,48 +549,68 @@ def draw_draft(
     *,
     title: str = "Draft",
     around: Mapping[str, Any] | None = None,
+    bought: Mapping[str, Any] | None = None,
     cut: tuple[str, float] | None = None,
     marks: list[Mark] | None = None,
     front: str = "-y",
-    below: bool = False,
+    view: str = "above",
+    color: str | None = None,
+    colors: Mapping[str, str] | None = None,
+    final: bool = False,
     view_3d: bool = True,
-) -> dict[str, str | None]:
+) -> dict[str, Any]:
     """Write draft.jpg and draft.html for the draft approval. Runs no checks.
 
-    below shows the part in use from underneath, for parts under a desk or shelf.
+    view, color and colors work as in draw_ideas; view only turns the main picture.
+    final draws the finished part for the hand-off instead: final.jpg and final.html.
     """
     from PIL import Image, ImageDraw
 
     views = _directions(front)
-    main_name = "front, from below" if below else "front, from above"
-    main = views[main_name]
-    mesh = _drawable(part)
-    names = list(around or {})
-    stand_ins = [_drawable(s) for s in (around or {}).values()]
+    main = _main_direction(front, view)
+    if view == "top":
+        # The top replaces the least useful of the four small views.
+        views = {**{k: v for k, v in views.items() if k != "straight from the front"}, VIEWS["top"]: main}
+    colors = _colors(list(_named(part)), list(bought or {}), list(around or {}), color, colors)
+    pieces = _pieces(part, colors)
+    mesh = _whole(pieces)
+    extra = [(n, _drawable(s), colors[n]) for n, s in (bought or {}).items()]
+    things = [(n, _drawable(s), colors[n]) for n, s in (around or {}).items()]
+    others = [*extra, *things]
     marks = list(marks or [])
-    if any(m.in_use for m in marks) and not stand_ins:
-        raise ValueError("A mark with in_use=True needs something in around")
+    if any(m.in_use for m in marks) and not others:
+        raise ValueError("A mark with in_use=True needs something in around or bought")
     near, wide_marks = [m for m in marks if not m.in_use], [m for m in marks if m.in_use]
 
     big: list[tuple[str, Any]] = []
-    if stand_ins:
-        scene, colors = _scene(mesh, stand_ins)
+    if others:
+        scene, shades = _scene([*pieces, *others])
         scene = _room_for(scene, wide_marks)
         scale = (_BIG - 30) / _span(scene, main)
-        tile = _view(scene, colors, main, _BIG, scale)
+        tile = _view(scene, shades, main, _BIG, scale)
         _draw_marks(tile, wide_marks, _placer(scene, main, _BIG, scale))
         big.append(("in use", tile))
+    strip = None
     if cut:
-        tile, place = _cut_tile(mesh, stand_ins, cut, front, _BIG, near)
+        _, _, right, up = _cut_plane(mesh, cut, front)
+        flat = np.ptp(mesh.vertices @ up) / max(np.ptp(mesh.vertices @ right), 1e-6)
+        # A wide, low part would be a thin line in a square tile, so it gets the full width.
+        long = flat < 0.5
+        size = int(np.clip(flat * 1.5 * (_BIG * 2), _SMALL, _BIG)) if long else _BIG
+        layers = [*things, *extra, *pieces]
+        tile, place = _cut_tile(mesh, layers, cut, front, size, near, width=2 * _BIG + _GAP if long else _BIG)
         _draw_marks(tile, near, place)
-        big.append(("cut open", tile))
+        if long:
+            strip = ("cut open", tile)
+        else:
+            big.append(("cut open", tile))
 
-    size = _SMALL if big else _BIG
+    size = _SMALL if big or strip else _BIG
     shown = mesh if cut else _room_for(mesh, near)
     scale = (size - 30) / max(_span(shown, d) for d in views.values())
-    small = [(name, _view(shown, _part_colors(mesh), d, size, scale)) for name, d in views.items()]
+    small = [(name, _view(shown, _scene(pieces)[1], d, size, scale)) for name, d in views.items()]
     if near and not cut:
-        _draw_marks(dict(small)[main_name], near, _placer(shown, main, size, scale))
+        _draw_marks(dict(small)[VIEWS[view]], near, _placer(shown, main, size, scale))
 
     step, wide = _SMALL + _GAP, _BIG + _GAP
     if len(big) == 2:
@@ -402,36 +619,50 @@ def draw_draft(
     elif big:
         spots = [(0, 0), *((wide + (i % 2) * step, (i // 2) * step) for i in range(4))]
         height = _BIG
+    elif strip:
+        spots = [(i * step, 0) for i in range(4)]
+        height = _SMALL
     else:
         spots = [((i % 2) * wide, (i // 2) * wide) for i in range(4)]
         height = wide + _BIG
 
-    top = 62
-    canvas = Image.new("RGB", (2 * _MARGIN + wide + _BIG, top + height + _MARGIN), "white")
+    if strip:
+        spots = [*spots, (0, height + _GAP)]
+        height += _GAP + strip[1].height
+    width = 2 * _MARGIN + wide + _BIG
+    entries = _entries(pieces, extra, things)
+    rows = _legend(entries, width - 2 * _MARGIN) if len(entries) > 1 else []
+    top = 62 + (2 + 18 * len(rows) if rows else 0)
+    canvas = Image.new("RGB", (width, top + height + _MARGIN), "white")
     pen = ImageDraw.Draw(canvas)
-    legend = [NOTICE, _size_text(mesh)]
-    if names:
-        legend.append(f"orange = printed, other colours = stand-ins ({', '.join(names)})")
-    if any(m.guess for m in marks):
-        legend.append("red = guess, please check")
-    pen.text((_MARGIN, 10), _plain(title), font=_font(19), fill="#111111")
-    pen.text((_MARGIN, 35), _plain(" · ".join(legend)), font=_font(12), fill="#555555")
-    for (x, y), (name, tile) in zip(spots, [*big, *small]):
+    notice = "FINISHED SHAPE" if final else NOTICE
+    line = [notice, _size_text(mesh)] + (["red = assumed size" if final else "red = guess, please check"] if any(m.guess for m in marks) else [])
+    rating = rate(part)
+    if not final:
+        line.append(describe(rating))
+    _draw_head(pen, title, " · ".join(line), rows)
+    for (x, y), (name, tile) in zip(spots, [*big, *small, *([strip] if strip else [])]):
         canvas.paste(tile, (_MARGIN + x, top + y))
         _caption(pen, _MARGIN + x, top + y, name)
 
     out = _output(folder)
-    jpg, page = out / "draft.jpg", out / "draft.html"
+    stem = "final" if final else "draft"
+    jpg, page = out / f"{stem}.jpg", out / f"{stem}.html"
     canvas.save(jpg, quality=90)
     page.unlink(missing_ok=True)
     if view_3d:
-        items = [("Printed part", mesh, _PART)]
-        items += [(n, m, _AROUND[i % len(_AROUND)]) for i, (n, m) in enumerate(zip(names, stand_ins))]
-        written = _write_3d(page, title, items, main, cut)
-    return {"jpg": str(jpg), "html": str(page) if view_3d and written else None}
+        names = [text for _, text in entries]
+        items = [(name, m, c) for name, (_, m, c) in zip(names, [*pieces, *others])]
+        written = _write_3d(page, title, items, main, cut, mesh, notice)
+    return {
+        "jpg": str(jpg),
+        "html": str(page) if view_3d and written else None,
+        "warnings": _overlaps(pieces, others),
+        "printing": rating,
+    }
 
 
-def _write_3d(page: Path, title: str, items: list[tuple[str, Any, tuple]], direction: np.ndarray, cut) -> bool:
+def _write_3d(page: Path, title: str, items: list[Layer], direction: np.ndarray, cut, part, notice: str) -> bool:
     """Self-contained page with a turnable model. False when the model is too detailed."""
     import base64
 
@@ -474,7 +705,7 @@ def _write_3d(page: Path, title: str, items: list[tuple[str, Any, tuple]], direc
     payload = json.dumps(scene).replace("</", "<\\/")
     template = (Path(__file__).parent / "data" / "draft_view.html").read_text(encoding="utf-8")
     page.write_text(
-        template.replace("__TITLE__", html.escape(title)).replace("__NOTICE__", NOTICE).replace("__SCENE__", payload),
+        template.replace("__TITLE__", html.escape(title)).replace("__NOTICE__", notice).replace("__SCENE__", payload),
         encoding="utf-8",
     )
     return True

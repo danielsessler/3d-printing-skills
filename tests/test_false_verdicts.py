@@ -425,3 +425,118 @@ def test_large_models_are_measured_quickly():
     thin = analyze_mesh(mesh)["thin_walls"]
     assert time.monotonic() - started < 15  # took over 20 s with a general ray caster
     assert thin["samples"] > 1000
+
+
+def test_narrow_groove_that_ends_between_ribs_is_a_bridge():
+    """Found with a ribbed knob: the verdict depended on how the ribs lined up with the groove."""
+    import numpy as np
+
+    from threedps.helpers import as_mesh, at, box, prism
+    from threedps.mesh import analyze_mesh
+
+    for turn in (0.0, 2.5, 5.0):
+        angles = [np.radians(5 * i + turn + side) for i in range(72) for side in (-1.25, 1.25)]
+        radii = [12.5 if i % 2 else 11.7 for i in range(72) for _ in range(2)]
+        ribbed = prism([(r * np.cos(a), r * np.sin(a)) for r, a in zip(radii, angles)], 14, axis="z")
+        facts = analyze_mesh(as_mesh(ribbed - at(box(13, 1.6, 0.8), 2, -0.8, 0)))["overhang"]
+        assert facts["area_mm2"] == 0 and len(facts["bridges"]) == 1, turn
+    # A lip without a wall on its other side still needs support.
+    lip = analyze_mesh(as_mesh(box(20, 20, 20) + at(box(30, 20, 3), 0, 0, 17)))["overhang"]
+    assert lip["area_mm2"] > 150
+
+
+def test_press_fit_may_overlap_and_loose_fit_does_not_nag(tmp_path):
+    from conftest import write_box_stl
+    from threedps.brief import BriefError, normalize_brief
+    from threedps.verify import verify_model
+
+    part = write_box_stl(tmp_path / "part.stl", 0, 0, 0, 20, 20, 20)
+
+    def fits(kind, gap):
+        brief = normalize_brief({"material": "petg", "clearances": [{"name": "x", "kind": kind, "designed_mm": gap}]})
+        report = verify_model(part, brief, {}, out_dir=tmp_path / "out", slice_enabled=False)
+        return {f["id"]: f["severity"] for f in report["findings"] if f["id"].startswith("FIT")}
+
+    assert fits("press", -0.05) == {"FIT-0-CAL": "warning"}
+    assert fits("press", -0.3) == {"FIT-0": "error"}
+    assert fits("loose", 1.5) == {}
+    assert fits("loose", 0.1) == {"FIT-0": "error"}
+    with pytest.raises(BriefError, match="press"):
+        normalize_brief({"clearances": [{"name": "x", "kind": "sliding", "designed_mm": -0.05}]})
+
+
+def test_small_arches_print_without_supports_but_tips_and_big_holes_do_not():
+    """Found with openwork petals: 365 rounded tops of 1 mm added up to 381 mm² and a FAIL."""
+    import build123d as b
+    from threedps.helpers import as_mesh, at, box
+    from threedps.mesh import analyze_mesh
+
+    def facts(shape):
+        return analyze_mesh(as_mesh(shape), overhang_limit_deg=45)["overhang"]
+
+    def plate(diameter, n=5):
+        wall = box(100, 6, 30)
+        for i in range(n):
+            wall -= at(b.Rot(90, 0, 0) * b.Cylinder(diameter / 2, 20), 10 + 20 * i, 3, 15)
+        return wall
+
+    small, big = facts(plate(4)), facts(plate(12))
+    assert small["area_mm2"] == 0 and small["small_arch_area_mm2"] > 50
+    assert big["area_mm2"] > 200 and big["patches"] == 5 and big["small_arch_area_mm2"] == 0
+    # A narrow cone hanging from a ceiling starts in the air.
+    hanging = box(20, 20, 20) + at(box(20, 20, 3), 20, 0, 17) + at(b.Cone(0.5, 2, 8), 30, 10, 13)
+    assert facts(hanging)["small_arch_area_mm2"] == 0
+
+
+def test_estimate_follows_real_slices():
+    """Grams from Bambu Studio, PLA. The old estimate promised up to four times the real saving."""
+    from threedps.helpers import as_mesh, box, tray
+    from threedps.mesh import analyze_mesh
+    from threedps.rules import estimate_material
+
+    slices = {
+        "cube": (box(60, 60, 60), (46.3, 63.9, 101.8)),
+        "plate": (box(80, 80, 3), (14.9, 15.5, 17.1)),
+        "tray": (tray(80, 50, 30), (28.5, 28.5, 28.5)),
+    }
+    for name, (shape, grams) in slices.items():
+        facts = analyze_mesh(as_mesh(shape))
+        got = [
+            estimate_material(facts, "pla", nozzle_mm=0.4, perimeters=walls, infill_pct=infill)["part_g"]
+            for walls, infill in ((2, 10), (3, 15), (4, 30))
+        ]
+        assert got == pytest.approx(grams, rel=0.14), name
+
+
+def test_engraved_text_is_not_a_thin_wall(tmp_path):
+    """Found with a labelled lid: the gaps between 0.6 mm deep letters counted as thin walls."""
+    from threedps.brief import normalize_brief
+    from threedps.helpers import at, box, export_part
+    from threedps.verify import verify_model
+
+    text = (ROOT / "skills/make-stl/references/build123d-cookbook.md").read_text()
+    recipe = next(code for code in re.findall(r"```python\n(.*?)```", text, re.S) if "FontStyle" in code)
+    scope = {"box": box, "at": at}
+    exec(recipe, scope)
+    brief = normalize_brief({"material": "petg"})
+    for name in ("top", "front"):
+        part = export_part(scope[name], tmp_path / f"{name}.stl")
+        report = verify_model(part, brief, {}, out_dir=tmp_path / name, slice_enabled=False)
+        assert not [f["id"] for f in report["findings"] if f["severity"] == "error"], name
+    # Other machines have other fonts, and wide round letters have tops longer than a small arch.
+    for width in (6, 12, 30):
+        groove = box(60, 6, 30) - at(b.Rot(90, 0, 0) * helpers.cylinder(width, 2), 30, 0.6, 15)
+        overhang = analyze_mesh(helpers.as_mesh(groove), overhang_limit_deg=45)["overhang"]
+        assert overhang["area_mm2"] == 0, width
+    deep = box(60, 9, 30) - at(b.Rot(90, 0, 0) * helpers.cylinder(30, 9), 30, 6, 15)
+    assert analyze_mesh(helpers.as_mesh(deep), overhang_limit_deg=45)["overhang"]["area_mm2"] > 20
+    # A thin bar hanging between two walls is not a ledge of its own flat underside.
+    for turn in (0, 15, 30):
+        bar = at(b.Rot(0, 90, 0) * b.Rot(0, 0, turn) * helpers.cylinder(3, 62), 4, 10, 30)
+        frame = box(5, 20, 40) + at(box(5, 20, 40), 65) + bar
+        facts = analyze_mesh(helpers.as_mesh(frame), overhang_limit_deg=45)["overhang"]
+        assert facts["small_arch_area_mm2"] == 0 and facts["area_mm2"] + facts["bridge_area_mm2"] > 90, turn
+    # A real wall that is too thin is still found, also when it stands next to text.
+    fin = export_part(scope["top"] + at(box(0.3, 30, 15), 2, 0, 5), tmp_path / "fin.stl")
+    report = verify_model(fin, brief, {}, out_dir=tmp_path / "fin", slice_enabled=False)
+    assert "WALL-001" in {f["id"] for f in report["findings"] if f["severity"] == "error"}

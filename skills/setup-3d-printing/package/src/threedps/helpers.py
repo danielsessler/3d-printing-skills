@@ -73,12 +73,201 @@ def _translate(shape, x: float = 0.0, y: float = 0.0, z: float = 0.0):
     return b.Pos(x, y, z) * shape
 
 
+def _is_mesh(shape: Any) -> bool:
+    import trimesh
+
+    return isinstance(shape, trimesh.Trimesh)
+
+
+def as_mesh(shape: Any):
+    """Any shape (build123d, trimesh, model file or a list of them) as a trimesh mesh in mm."""
+    import trimesh
+
+    from .mesh import load_mesh
+
+    if isinstance(shape, (str, Path)):
+        return load_mesh(shape)
+    if _is_mesh(shape):
+        return shape.copy()
+    if isinstance(shape, (list, tuple)):
+        return trimesh.util.concatenate([as_mesh(s) for s in shape])
+    if hasattr(shape, "tessellate"):
+        points, triangles = shape.tessellate(0.1, 0.3)
+        mesh = trimesh.Trimesh([(p.X, p.Y, p.Z) for p in points], triangles)
+        if len(mesh.faces):
+            return mesh
+    raise ValueError(f"Cannot use {type(shape).__name__}: pass a build123d solid, a trimesh mesh or a model file")
+
+
+def vase(radius, height: float, *, wall: float = 2.0, floor: float = 2.0, inside: float | None = None, steps: int = 240, layer: float = 1.0):
+    """Free-form pot, shade or cup as a trimesh mesh: pleats, twists, waves, facets, bulges.
+
+    radius(angle_deg, z) returns the outer radius in mm. The inside follows the
+    outside at wall distance, or is a plain round bore of diameter inside.
+    """
+    import numpy as np
+    import trimesh
+
+    height, wall, floor = _number(height, "height"), _number(wall, "wall"), _number(floor, "floor")
+    if floor >= height:
+        raise ValueError("floor must be lower than height")
+    if steps < 8:
+        raise ValueError("steps must be at least 8")
+    angles = np.arange(steps) * 360.0 / steps
+
+    def rings(low: float, shrink: float, bore: float | None):
+        levels = np.linspace(low, height, max(int(np.ceil((height - low) / _number(layer, "layer"))), 1) + 1)
+        outer = np.array([[float(radius(float(a), float(z))) for a in angles] for z in levels])
+        sizes = outer - shrink if bore is None else np.full_like(outer, bore / 2)
+        if not np.isfinite(outer).all() or sizes.min() <= 0 or (outer - sizes).min() < shrink - 1e-9:
+            raise ValueError("radius is too small for this wall or inside diameter somewhere")
+        x, y = sizes * np.cos(np.radians(angles)), sizes * np.sin(np.radians(angles))
+        return np.stack([x, y, np.repeat(levels[:, None], steps, axis=1)], axis=2).reshape(-1, 3), len(levels)
+
+    outside, outer_rows = rings(0.0, 0.0, None)
+    hollow, inner_rows = rings(floor, wall, inside)
+    vertices = np.vstack([outside, hollow, [[0, 0, 0], [0, 0, floor]]])
+    here = np.arange(steps)
+    after = (here + 1) % steps
+    faces = []
+
+    def band(low, high, flip: bool = False) -> None:
+        for quad in (np.stack([low + here, low + after, high + after], 1), np.stack([low + here, high + after, high + here], 1)):
+            faces.append(quad[:, ::-1] if flip else quad)
+
+    start = len(outside)
+    for row in range(outer_rows - 1):
+        band(row * steps, (row + 1) * steps)
+    for row in range(inner_rows - 1):
+        band(start + row * steps, start + (row + 1) * steps, flip=True)
+    band((outer_rows - 1) * steps, start + (inner_rows - 1) * steps)
+    bottom, top = len(vertices) - 2, len(vertices) - 1
+    faces.append(np.stack([np.full(steps, bottom), after, here], 1))
+    faces.append(np.stack([np.full(steps, top), start + here, start + after], 1))
+    return trimesh.Trimesh(vertices, np.vstack(faces))
+
+
+def flat(shape, height: float):
+    """Flat artwork with holes as a solid: cutters, stamps, stencils, signs, logos.
+
+    shape is a shapely polygon or several of them, which can be made with
+    shapely's buffer (outlines), difference and union, and mirrored with
+    shapely.affinity.scale(shape, -1, 1).
+    """
+    b = _b123d()
+    height = _number(height, "height")
+    solid = b.Part()
+    polygons = [p for p in getattr(shape, "geoms", [shape]) if getattr(p, "area", 0) > 1e-6]
+    if not polygons:
+        raise ValueError("flat needs a shapely polygon with an area")
+    for polygon in polygons:
+        if not polygon.is_valid:
+            raise ValueError("The outline crosses itself; repair it with shape.buffer(0)")
+        wires = [
+            b.Wire.make_polygon([(x, y, 0) for x, y, *_ in list(ring.coords)[:-1]], close=True)
+            for ring in (polygon.exterior, *polygon.interiors)
+        ]
+        solid += b.extrude(b.Face(wires[0], wires[1:]), amount=height, dir=(0, 0, 1))
+    return solid
+
+
+def turned(outline: list[tuple[float, float]]):
+    """Shape turned around the Z axis, as on a lathe: wheels, knobs, cones, bowls, axles.
+
+    The outline is (radius, height) from bottom to top; it is closed along the axis.
+    """
+    b = _b123d()
+    if len(outline) < 2:
+        raise ValueError("turned needs an outline of at least 2 points")
+    points = [(_number(r, "radius", positive=False, allow_zero=True), _number(h, "height", positive=False)) for r, h in outline]
+    if min(r for r, _ in points) < 0:
+        raise ValueError("radius cannot be negative")
+    if points[0][0] > 0:
+        points.insert(0, (0.0, points[0][1]))
+    if points[-1][0] > 0:
+        points.append((0.0, points[-1][1]))
+    face = b.Face(b.Wire.make_polygon([(r, 0, h) for r, h in points], close=True))
+    return b.Part() + b.revolve(face, axis=b.Axis.Z)
+
+
+def cable(points: list[tuple[float, float, float]], diameter: float, *, bend: float | None = None):
+    """Round cable, hose or wire along points with rounded corners, mostly as a stand-in.
+
+    bend is the radius of the corners; the default is twice the diameter, or less
+    where the points are close together.
+    """
+    b = _b123d()
+    diameter = _number(diameter, "diameter")
+    if len(points) < 2:
+        raise ValueError("cable needs at least 2 points")
+    spots = [b.Vector(*(_number(v, "point", positive=False) for v in p)) for p in points]
+    shortest = min((q - p).length for p, q in zip(spots, spots[1:]))
+    if shortest < 1e-6:
+        raise ValueError("cable points must differ")
+    if len(spots) == 2:
+        path = b.Line(*spots)
+    else:
+        path = b.FilletPolyline(*spots, radius=min(_number(bend, "bend") if bend else 2 * diameter, 0.45 * shortest))
+    start = b.Plane(origin=path @ 0, z_dir=path % 0)
+    return b.Part() + b.sweep(start * b.Circle(diameter / 2), path=path)
+
+
+def fit_gauge(cutters: list, *, height: float = 8.0, wall: float = 4.0):
+    """Row of test rings, one per cutter, to find the hole size that fits before printing the part.
+
+    Each cutter is the shape of one hole, centred on the Z axis and at least as
+    tall as height, such as [cylinder(d, 20) for d in (5.8, 5.9, 6.0)]. Ring n has
+    n notches in its edge. A thin strip joins the rings; cut them apart if they
+    are in the way.
+    """
+    height, wall = _number(height, "height"), _number(wall, "wall")
+    if not 1 <= len(cutters) <= 9:
+        raise ValueError("fit_gauge takes 1 to 9 cutters")
+    sizes = [bounding_box_mm(c)["size"] for c in cutters]
+    outer = max(max(s[0], s[1]) for s in sizes) + 2 * wall
+    step = outer + 3.0
+    rings = []
+    for n, cutter in enumerate(cutters, 1):
+        ring = cylinder(outer, height) - at(cutter, 0, 0, -0.5)
+        for k in range(n):
+            angle = math.radians(90 + (k - (n - 1) / 2) * 28)
+            ring -= at(cylinder(2.4, height + 1), outer / 2 * math.cos(angle), outer / 2 * math.sin(angle), -0.5)
+        rings.append(at(ring, (n - 1) * step, 0, 0))
+    gauge = rings[0]
+    for n, ring in enumerate(rings[1:], 1):
+        gauge = gauge + ring + at(box(5.0, 4.0, 1.0), (n - 1) * step + outer / 2 - 1.0, -2.0, 0)
+    return gauge
+
+
 def at(shape, x: float = 0.0, y: float = 0.0, z: float = 0.0):
     """Translate a shape (wrapper around build123d.Pos)."""
     x = _number(x, "x", positive=False)
     y = _number(y, "y", positive=False)
     z = _number(z, "z", positive=False)
+    if _is_mesh(shape):
+        moved = shape.copy()
+        moved.apply_translation((x, y, z))
+        return moved
     return _translate(shape, x, y, z)
+
+
+def prism(outline: list[tuple[float, float]], length: float, *, axis: str = "x"):
+    """Side profile pulled out along an axis: ramps, hooks, brackets, clips.
+
+    The outline is (y, z) for axis x, (x, z) for axis y and (x, y) for axis z.
+    It keeps its coordinates and runs from 0 to length along the axis.
+    """
+    b = _b123d()
+    length = _number(length, "length")
+    if len(outline) < 3:
+        raise ValueError("prism needs an outline of at least 3 points")
+    if axis not in ("x", "y", "z"):
+        raise ValueError(f"axis must be x, y or z, got {axis!r}")
+    place = {"x": lambda u, v: (0, u, v), "y": lambda u, v: (u, 0, v), "z": lambda u, v: (u, v, 0)}[axis]
+    points = [place(_number(u, "outline", positive=False), _number(v, "outline", positive=False)) for u, v in outline]
+    face = b.Face(b.Wire.make_polygon(points, close=True))
+    direction = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[axis]
+    return b.Part() + b.extrude(face, amount=length, dir=direction)
 
 
 def hole(part, diameter: float, x: float, y: float, *, depth: float | None = None, z: float | None = None):
@@ -129,8 +318,11 @@ def teardrop_hole(
     *,
     z: float | None = None,
     axis: str = "y",
+    length: float | None = None,
 ):
-    """Horizontal teardrop hole (45-degree roof) through a wall.
+    """Horizontal teardrop hole (45-degree roof), all the way through or length mm long.
+
+    With length the hole starts at the given x, y and runs along +Y or +X.
 
     axis='y' cuts along Y (roof on +Z); axis='x' cuts along X (roof on +Z).
     x,y locate the hole axis in plan; z is the axis height (defaults to mid-height).
@@ -154,15 +346,20 @@ def teardrop_hole(
     with b.BuildSketch(b.Plane.XZ) as sk:
         b.Circle(r)
         b.Polygon((-q, 0.0), (q, 0.0), (q, q), (0.0, roof), (-q, q), align=None)
-    length = (float(bbox.max.Y) - float(bbox.min.Y)) + 4.0 if axis_low == "y" else (float(bbox.max.X) - float(bbox.min.X)) + 4.0
+    through = length is None
+    if through:
+        low, high = (bbox.min.Y, bbox.max.Y) if axis_low == "y" else (bbox.min.X, bbox.max.X)
+        length = float(high) - float(low) + 4.0
+    else:
+        length = _number(length, "length")
     with b.BuildPart() as bp:
         b.extrude(sk.sketch, amount=length)
     cutter = bp.part
     if axis_low == "y":
-        cutter = _translate(cutter, x, y + (length / 2.0), z)
+        cutter = _translate(cutter, x, y + (length / 2.0 if through else length), z)
     else:
         cutter = cutter.rotate(b.Axis.Z, 90)
-        cutter = _translate(cutter, x - (length / 2.0), y, z)
+        cutter = _translate(cutter, x - (length / 2.0 if through else 0.0), y, z)
     return part - cutter
 
 
@@ -283,6 +480,8 @@ def l_bracket(length: float, height: float, width: float, thickness: float, *, h
 
 def seat(shape):
     """Translate a part so its lowest point sits on Z=0 and XY min at 0."""
+    if _is_mesh(shape):
+        return at(shape, *(-float(v) for v in shape.bounds[0]))
     bbox = shape.bounding_box()
     return _translate(shape, -float(bbox.min.X), -float(bbox.min.Y), -float(bbox.min.Z))
 
@@ -324,6 +523,11 @@ def export_part(shape, path: str | Path, *, fmt: str | None = None, do_seat: boo
     b = _b123d()
     out_shape = seat(shape) if do_seat else shape
     p.parent.mkdir(parents=True, exist_ok=True)
+    if _is_mesh(shape):
+        if target != "stl":
+            raise ValueError("A mesh can only be exported as STL")
+        out_shape.export(str(p))
+        return p
     if target == "stl":
         from .mesh import load_mesh
 
@@ -337,11 +541,12 @@ def export_part(shape, path: str | Path, *, fmt: str | None = None, do_seat: boo
 
 
 def check_export(path: str | Path) -> dict[str, Any]:
-    """Quick watertight/bounds check of an exported STL using the 3dps engine."""
+    """The few facts worth a look right after export; `3dps verify` checks the rest."""
     from .mesh import analyze_mesh, load_mesh
 
-    mesh = load_mesh(path)
-    return analyze_mesh(mesh)
+    facts = analyze_mesh(load_mesh(path))
+    keys = ("watertight", "extents_mm", "volume_mm3", "body_count", "bed_contact_area_mm2")
+    return {**{k: facts[k] for k in keys}, "overhang_mm2": facts["overhang"]["area_mm2"]}
 
 
 __all__ = [
@@ -349,6 +554,13 @@ __all__ = [
     "box",
     "cylinder",
     "tube",
+    "prism",
+    "vase",
+    "fit_gauge",
+    "cable",
+    "flat",
+    "turned",
+    "as_mesh",
     "hole",
     "clearance_hole",
     "teardrop_hole",

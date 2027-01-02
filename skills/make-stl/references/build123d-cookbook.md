@@ -30,15 +30,19 @@ Run `<venv>/bin/python part.py`, then `<venv>/bin/3dps verify part.stl --brief b
 
 | Call | Writes |
 | --- | --- |
-| `draw_ideas(folder, [Idea(name, part, note="", around={}), ...], title, front="-y", below=False)` | `ideas.jpg`: 2 to 4 ideas side by side at one scale, alone and in use |
-| `draw_draft(folder, part, title, around={}, cut=("x", 20), marks=[...], front="-y", below=False, view_3d=True)` | `draft.jpg` and `draft.html` (3D view) |
+| `draw_ideas(folder, [Idea(name, part, note="", around={}, bought={}, cut=None), ...], title, front="-y", view="above", color=None, colors={})` | `ideas.jpg`: 2 to 4 ideas side by side at one scale, alone, in use and cut open |
+| `draw_draft(folder, part, title, around={}, bought={}, cut=("x", 20), marks=[...], front="-y", view="above", color=None, colors={}, final=False, view_3d=True)` | `draft.jpg` and `draft.html` (3D view), or `final.jpg` and `final.html` with `final=True` |
 | `Mark(start, end, text="", guess=False, in_use=False)` | A measured line; the length is added for you, and guesses are red. `in_use=True` draws it in the "in use" picture |
 
-Both functions return the paths they wrote. `Rot(90, 0, 0) * shape` from build123d turns a shape, for example to lay a cylinder on its side.
+Both functions return the paths they wrote, `warnings` about things drawn inside each other, and `printing`: how hard each idea is to print, with reasons, pieces, grams and hours. `Rot` from build123d turns a shape: `Rot(90, 0, 0) * shape` points its top at the user (-Y), `Rot(0, 90, 0) * shape` points it to the right (+X).
+
+- `part` can be a mapping of named pieces, such as `{"box": ..., "lid": ...}`; each gets its own shade, and the 3D view can hide it.
+- `color` is the colour the part will be printed in, and `colors` sets single things or pieces by name: `color="red", colors={"wheels": "black", "plant": "green"}`.
+- `bought` are things to buy that belong to the solution. Names keep their colour across all ideas and appear in the legend.
 
 - `around` maps names to rough stand-ins for what the part is used with: a cylinder for a bottle, a box for a wall or table. Place them where they really sit; they are never printed.
 - `front` is the side the user looks at: `-y`, `+y`, `-x` or `+x`. A wall holder with the wall at Y=0 has its front at `+y`.
-- `below=True` looks up from underneath, for parts under a desk, shelf or ceiling.
+- `view="below"` looks up from underneath, for parts under a desk, shelf or ceiling; `"top"` and `"straight"` suit flat things such as signs and cutters.
 - `cut` slices everything open at that position. Choose the spot that decides whether the part works. Marks appear in the cut, otherwise in the first view, so give them the same position along that axis.
 
 ## Helper reference
@@ -48,9 +52,16 @@ Both functions return the paths they wrote. `Rot(90, 0, 0) * shape` from build12
 | `box(lx, ly, lz, centered_xy=False)` | Rectangular solid, bottom at Z=0 |
 | `cylinder(d, h, centered_xy=True)` | Vertical cylinder, bottom at Z=0 |
 | `tube(outer_d, inner_d, h)` | Hollow cylinder |
+| `prism(outline, length, axis="x")` | Side profile pulled out along an axis, for ramps, hooks, brackets and clips. The outline is (y, z), (x, z) or (x, y) for axis x, y or z and keeps its coordinates |
+| `vase(radius, height, wall=2, floor=2, inside=None)` | Free-form pot, shade or cup; `radius(angle_deg, z)` gives the outer radius. `inside=70` keeps a round bore |
+| `fit_gauge([cutter, ...], height=8, wall=4)` | Row of test rings, one per hole shape; ring n has n notches |
+| `turned([(radius, height), ...])` | Shape turned on a lathe around Z: wheels, knobs, cones, bowls |
+| `flat(polygon, height)` | Flat artwork with holes from a shapely polygon: cutters, stamps, stencils, signs. `polygon.buffer(0.8)` makes an outline wider, `shapely.affinity.scale(polygon, -1, 1)` mirrors it |
+| `cable([(x, y, z), ...], d, bend=None)` | Bent cable, hose or wire, mostly as a stand-in |
+| `as_mesh(shape)` | Turns any shape into a trimesh mesh |
 | `hole(part, d, x, y, depth=None, z=None)` | Vertical hole: `z=None, depth=None` through all; `z=None, depth=D` blind from bottom; `z=Z, depth=None` through from Z upward; `z=Z, depth=D` blind from Z upward. Rejects non-positive sizes. |
 | `clearance_hole(part, nominal_mm, x, y, clearance_mm=0.2)` | Through-hole sized nominal + 2·clearance |
-| `teardrop_hole(part, d, x, y, z=None, axis="y")` | Horizontal teardrop (45° roof on +Z) along X or Y; `x,y` locate the axis in plan, `z` its height |
+| `teardrop_hole(part, d, x, y, z=None, axis="y", length=None)` | Horizontal teardrop (45° roof on +Z) along X or Y; `x,y` locate the axis in plan, `z` its height |
 | `tray(inner_x, inner_y, inner_z, wall=2, floor=1.5, lip=0)` | Open-top box, outer bottom Z=0; a `lip>0` fuses into one watertight solid |
 | `tray_lid(inner_x, inner_y, wall=2, thickness=2, clearance=0.25, lip_height=3, tray_wall=2)` | Print-oriented slip lid; flip after printing to fit `tray()` |
 | `bracket_plate(length, width, thickness, hole_d=3.4, holes=None)` | Flat plate with corner holes |
@@ -59,9 +70,52 @@ Both functions return the paths they wrote. `Rot(90, 0, 0) * shape` from build12
 | `seat(shape)` | Drop lowest point to Z=0, XY min to 0 |
 | `bounding_box_mm(shape)` | min/max/size dict |
 | `export_part(shape, path, fmt=None, do_seat=True)` | Export STL/STEP; STL seated Z=0 by default |
-| `check_export(path)` | Load STL + run `analyze_mesh` (watertight, extents, overhang…) |
+| `check_export(path)` | Size, volume, number of pieces, bed contact and overhang of an exported STL |
 
 You can import anything from `build123d` directly too (`from build123d import Axis, fillet, chamfer, Pos, Rot, Plane, ...`). Four-decimal precision: build123d is a real OCCT B-rep kernel, so booleans/fillets are exact; export tessellates to STL.
+
+## Free-form shapes
+
+`vase` returns a mesh, so pleats, twists, waves and bulges are one formula:
+
+```python
+from math import cos, radians, sin
+from threedps.helpers import *
+
+def outline(angle, z):                                   # degrees, mm
+    belly = 45 + 9 * sin(radians(2 * z))                 # 90 mm high
+    return belly + 2.5 * cos(radians(12 * angle + 3 * z))    # 12 pleats that lean as they rise
+
+pot = vase(outline, 90, wall=2.4, floor=3)
+foot = at(as_mesh(cylinder(60, 6)), 0, 0, 0)
+export_part(pot.union(foot), "part.stl")
+```
+
+- Join meshes with `a.union(b)` and cut with `a.difference(b)`. Do not use `+`, which only puts them in one file. Turn build123d shapes into meshes first with `as_mesh`.
+- Keep the change of radius per mm of height below 1 (45°), so that it prints without supports; here it is about 0.4.
+- Openings cost much more than they seem: keep struts at 4 mm or more, give openings a pointed top, and print panels lying flat where you can. Check with `3dps preview part.stl`, which names the risks.
+
+## Text
+
+```python
+from build123d import FontStyle, Rot, Text, extrude
+
+label = extrude(Text("Left", font_size=10, font_style=FontStyle.BOLD), amount=2)   # centred on X and Y
+top = box(60, 30, 6) - at(label, 30, 15, 6 - 0.6)                 # 0.6 mm deep in the top face
+front = box(60, 6, 30) - at(Rot(90, 0, 0) * label, 30, 0.6, 15)   # 0.6 mm deep, readable from -Y
+```
+
+## Test pieces
+
+```python
+# A slice of the real part: only the region that has to fit
+export_part(build() & at(box(60, 40, 12), 0, 0, 30), "test/test_fit.stl")
+
+# Which hole size fits? Ring 1 has one notch, ring 2 has two, and so on
+export_part(fit_gauge([cylinder(d, 20) for d in (5.8, 5.9, 6.0, 6.1)]), "test/rings.stl")
+```
+
+Keep them in the job's `test/` folder and check them with `3dps verify test/test_fit.stl --use-case decorative --material <same>`: they carry nothing, and the brief of the real part would not match. Print them with the same filament and settings as the part.
 
 ## Assemblies / multiple parts
 
@@ -144,6 +198,7 @@ body = chamfer(body.edges().filter_by(Axis.Z), length=0.6)
 
 ## Pitfalls
 
+- `extrude` of your own outline follows its drawing direction: a clockwise one goes down, without any error. Use `prism`, or pass `dir=(0, 0, 1)`.
 - `hole()` cutter is vertical (Z). For a hole along X/Y use `teardrop_hole` or construct a rotated cylinder with build123d and subtract it; ensure the cutter protrudes past both faces by ≥0.2 mm.
 - Two solids sharing exactly one face can produce non-manifold results: overlap them by `eps` (e.g. `0.01–0.2 mm`) before adding/subtracting.
 - Thin features below the use-case floor will be flagged by verify; use the preset floors instead of guessing.

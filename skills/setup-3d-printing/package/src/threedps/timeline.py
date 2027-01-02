@@ -22,7 +22,7 @@ HISTORY_NAME = "history.npz"
 IMAGE_STEM = "changes"
 
 _MAX_STEPS = 5
-_MAX_FACES = 30_000
+_MAX_FACES = 40_000
 _PANEL = 320
 _GAP = 14
 _MARGIN = 20
@@ -75,18 +75,31 @@ def _plain(text: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c))
 
 
-def _simplified(mesh):
-    """Lighter copy for drawing, or None when the part is too detailed."""
+def _lighter(mesh, max_faces: int, tolerances: tuple[float, ...] = (0.02, 0.1, 0.3, 0.6)):
+    """Coarser copy with at most max_faces when possible, otherwise the best attempt."""
     import manifold3d
     import trimesh
 
-    if len(mesh.faces) > 3000 and mesh.is_volume:
-        solid = manifold3d.Manifold(
-            manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
-        )
-        if solid.status() == manifold3d.Error.NoError:
-            raw = solid.simplify(0.02).to_mesh()
-            mesh = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3], np.asarray(raw.tri_verts))
+    if len(mesh.faces) <= min(max_faces, 3000) or not mesh.is_volume:
+        return mesh
+    solid = manifold3d.Manifold(
+        manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
+    )
+    if solid.status() != manifold3d.Error.NoError:
+        return mesh
+    best = mesh
+    for tolerance in tolerances:
+        raw = solid.simplify(tolerance).to_mesh()
+        best = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3], np.asarray(raw.tri_verts))
+        best.metadata["tolerance_mm"] = tolerance
+        if len(best.faces) <= max_faces:
+            break
+    return best
+
+
+def _simplified(mesh):
+    """Lighter copy for drawing, or None when the part is too detailed."""
+    mesh = _lighter(mesh, _MAX_FACES)
     return mesh if len(mesh.faces) <= _MAX_FACES else None
 
 
@@ -147,7 +160,8 @@ def _changed_faces(mesh, before) -> np.ndarray:
     import trimesh
 
     _, distance, _ = trimesh.proximity.closest_point(before, mesh.triangles_center + _alignment(mesh, before))
-    return distance > _CHANGED_MM
+    # A coarser copy moves the surface a little everywhere, which is not a change.
+    return distance > max(_CHANGED_MM, 2.5 * mesh.metadata.get("tolerance_mm", 0.0))
 
 
 def _record(steps: list[dict[str, Any]], mesh, snapshot: dict[str, Any], limit_deg: float) -> list[dict[str, Any]]:
@@ -188,15 +202,16 @@ def _extent(mesh) -> float:
     return float(max(spans))
 
 
-def _draw(mesh, colors: np.ndarray, direction: np.ndarray, scale: float, *, size: int = _PANEL) -> np.ndarray:
-    """Depth-buffered orthographic render as an RGB array."""
+def _draw(mesh, colors: np.ndarray, direction: np.ndarray, scale: float, *, size: int = _PANEL, center=None, up_hint=None) -> np.ndarray:
+    """Depth-buffered orthographic render as an RGB array, centred on the mesh or on a point of the picture plane."""
     final, size = size, size * _SUPERSAMPLE
     scale *= _SUPERSAMPLE
-    right, up, towards = _basis(direction, np.array([0.0, 0.0, 1.0]))
+    right, up, towards = _basis(direction, np.array([0.0, 0.0, 1.0]) if up_hint is None else up_hint)
     vertices = np.asarray(mesh.vertices, dtype=float)
     x, y, depth = vertices @ right, vertices @ up, vertices @ towards
-    x = (x - (x.min() + x.max()) / 2) * scale + size / 2
-    y = size / 2 - (y - (y.min() + y.max()) / 2) * scale
+    cx, cy = ((x.min() + x.max()) / 2, (y.min() + y.max()) / 2) if center is None else center
+    x = (x - cx) * scale + size / 2
+    y = size / 2 - (y - cy) * scale
     image = np.full((size, size, 3), _BACKGROUND, dtype=np.uint8)
     buffer = np.full((size, size), -np.inf)
 
@@ -224,7 +239,9 @@ def _draw(mesh, colors: np.ndarray, direction: np.ndarray, scale: float, *, size
     # Outline sharp and open edges so shapes stay readable in flat shading.
     sharp = mesh.face_adjacency_edges[mesh.face_adjacency_angles > np.radians(25)]
     unique, counts = np.unique(mesh.edges_sorted, axis=0, return_counts=True)
-    bias = 1.5 / scale
+    # Just enough to win against the faces an edge belongs to; more would show edges behind thin walls.
+    bias = 0.5 / scale
+    lines = np.zeros((size, size), dtype=bool)
     for a, b in np.vstack([sharp, unique[counts == 1]]):
         n = int(max(abs(x[a] - x[b]), abs(y[a] - y[b]))) + 2
         t = np.linspace(0.0, 1.0, n)
@@ -233,7 +250,13 @@ def _draw(mesh, colors: np.ndarray, direction: np.ndarray, scale: float, *, size
         ez = depth[a] + (depth[b] - depth[a]) * t + bias
         for dx, dy in ((0, 0), (1, 0), (0, 1)):
             seen = ez >= buffer[ey + dy, ex + dx]
-            image[ey[seen] + dy, ex[seen] + dx] = (52, 58, 68)
+            lines[ey[seen] + dy, ex[seen] + dx] = True
+    # Fine patterns have so many edges that full outlines would hide the shape.
+    share = lines.sum() / max(np.isfinite(buffer).sum(), 1)
+    strength = float(np.clip(0.12 / max(share, 1e-6), 0.25, 1.0))
+    below = image[lines]
+    ink = np.where(below.mean(axis=1, keepdims=True) < 100, 165, np.array((52, 58, 68)))
+    image[lines] = (below * (1 - strength) + ink * strength).astype(np.uint8)
     return image.reshape(final, _SUPERSAMPLE, final, _SUPERSAMPLE, 3).mean(axis=(1, 3)).astype(np.uint8)
 
 
@@ -279,8 +302,11 @@ def _write_images(out_dir: Path, name: str, panels: list[dict[str, Any]]) -> dic
     from PIL import Image, ImageDraw
 
     scale = (_PANEL - 36) / max(max(_extent(p["mesh"]) for p in panels), 1e-6)
-    width = max(2 * _MARGIN + len(panels) * _PANEL + (len(panels) - 1) * _GAP, 700)
-    height = _HEADER + _CAPTION + len(_VIEWS) * _PANEL + (len(_VIEWS) - 1) * _GAP + _MARGIN
+    # A single version has nothing beside it, so its views share the width.
+    across = 2 if len(panels) == 1 else 1
+    columns, rows = len(panels) * across, len(_VIEWS) // across
+    width = max(2 * _MARGIN + columns * _PANEL + (columns - 1) * _GAP, 700)
+    height = _HEADER + _CAPTION + rows * _PANEL + (rows - 1) * _GAP + _MARGIN
     canvas = Image.new("RGB", (width, height), "white")
     draw = ImageDraw.Draw(canvas)
     svg = [
@@ -298,15 +324,16 @@ def _write_images(out_dir: Path, name: str, panels: list[dict[str, Any]]) -> dic
         x = _MARGIN + column * (_PANEL + _GAP)
         text(x, _HEADER + 8, panel["title"], 14, "#111111")
         text(x, _HEADER + 27, panel["text"], 13, "#444444")
-        for row, (view, direction) in enumerate(_VIEWS):
-            y = _HEADER + _CAPTION + row * (_PANEL + _GAP)
+        for index, (view, direction) in enumerate(_VIEWS):
+            left = x + index % across * (_PANEL + _GAP)
+            y = _HEADER + _CAPTION + index // across * (_PANEL + _GAP)
             tile = Image.fromarray(_draw(panel["mesh"], panel["colors"], direction, scale))
-            canvas.paste(tile, (x, y))
+            canvas.paste(tile, (left, y))
             encoded = io.BytesIO()
             tile.save(encoded, "PNG", optimize=True)
             data = base64.b64encode(encoded.getvalue()).decode()
-            svg.append(f'<image x="{x}" y="{y}" width="{_PANEL}" height="{_PANEL}" href="data:image/png;base64,{data}"/>')
-            text(x + 8, y + 6, view, 11, "#777777")
+            svg.append(f'<image x="{left}" y="{y}" width="{_PANEL}" height="{_PANEL}" href="data:image/png;base64,{data}"/>')
+            text(left + 8, y + 6, view, 11, "#777777")
     svg.append("</svg>")
     jpg_path, svg_path = out_dir / f"{IMAGE_STEM}.jpg", out_dir / f"{IMAGE_STEM}.svg"
     canvas.save(jpg_path, quality=90)

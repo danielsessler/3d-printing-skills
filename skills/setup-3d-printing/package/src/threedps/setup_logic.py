@@ -302,7 +302,7 @@ def doctor(require: str | None = None) -> dict[str, Any]:
         {
             "name": "shared_venv",
             "ok": venv.exists(),
-            "detail": str(venv),
+            "detail": str(venv) if Path(sys.prefix).resolve() == venv.resolve() else f"{venv} (this engine runs from {sys.prefix})",
             "fix": "Run setup-3d-printing/scripts/setup.py to create the shared environment.",
         }
     )

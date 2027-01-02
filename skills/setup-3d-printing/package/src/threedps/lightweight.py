@@ -355,9 +355,10 @@ def _apply_cutouts(mesh, polys: list[Polygon], z_min: float, z_max: float):
 
 
 def _printed_grams(mesh, perimeters: int, infill_pct: float, nozzle_mm: float, material: str) -> float:
+    from .mesh import flat_area
     from .rules import estimate_material
 
-    metrics = {"volume_mm3": abs(float(mesh.volume)), "surface_area_mm2": float(mesh.area)}
+    metrics = {"volume_mm3": abs(float(mesh.volume)), "surface_area_mm2": float(mesh.area), "flat_area_mm2": flat_area(mesh)}
     return estimate_material(metrics, material, nozzle_mm=nozzle_mm, perimeters=perimeters, infill_pct=infill_pct)["part_g"]
 
 

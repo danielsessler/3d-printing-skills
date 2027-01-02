@@ -6,12 +6,13 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .data import STRENGTHS
-from .draft import FRONTS
+from .draft import FRONTS, VIEWS
 from .paths import IMPROVEMENT_MODES
 
 
@@ -152,6 +153,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
+    from .paths import load_config
     from .setup_logic import doctor
 
     data = doctor(require=args.require)
@@ -163,6 +165,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             f"sliced-ready: {data.get('sliced_ready', data['fully_configured'])} · "
             f"fully configured: {data['fully_configured']}"
         )
+        printer = load_config()["printer"]
+        bed = " × ".join(f"{v:g}" for v in printer["bed_mm"])
+        print(f"Printer: {printer['name'] or 'not set, assuming'} · bed {bed} mm · nozzle {printer['nozzle_mm']:g} mm")
         for c in data["checks"]:
             status = "OK  " if c["ok"] else "NEED"
             print(f"[{status}] {c['name']}: {c['detail']}")
@@ -344,12 +349,14 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     from . import paths as pths
     from .brief import save_brief
     from .report import BUDGET_FIELDS, combine_pieces, render_combined, render_summary
-    from .verify import verify_model
+    from .verify import slice_together, verify_model
 
     config = pths.load_config()
+    # The same file given twice is a piece that is printed twice.
+    copies = Counter(str(Path(name).resolve()) for name in args.file)
     several = len(args.file) > 1
     jobs: list[tuple[Path, Path, dict[str, Any], bool]] = []
-    for name in args.file:
+    for name in dict.fromkeys(copies):
         file_path = Path(name)
         if not file_path.is_file():
             print(f"error: model file not found: {file_path}", file=sys.stderr)
@@ -383,8 +390,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if is_new:
             save_brief(brief, out_dir / "brief.json")
         if several:
-            # The budget and the one coupon belong to the whole job, not to each piece.
-            brief = {**brief, **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "coupon_requested": brief["coupon_requested"] and index == 0}
+            # The budget, the fits and the one coupon belong to the whole job, not to each piece.
+            brief = {**brief, "quantity": brief["quantity"] * copies[str(model)], **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "clearances": brief["clearances"] if index == 0 else [], "coupon_requested": brief["coupon_requested"] and index == 0}
         try:
             reports.append(
                 verify_model(
@@ -404,12 +411,26 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             return 2
 
     combined = combine_pieces(reports, limits) if several else None
+    if combined and all(r.get("slice") and not r["slice"].get("failed") for r in reports):
+        try:
+            combined["print_file"] = slice_together(
+                [model for model, _, brief, _ in jobs for _ in range(brief["quantity"] * copies[str(model)])],
+                jobs[0][2],
+                config,
+                jobs[0][1].with_name("all-pieces"),
+                supports=any(r["slice"].get("supports_enabled") for r in reports),
+                backend=args.slicer,
+                timeout=args.timeout,
+            )
+        except Exception as exc:
+            # Every piece has its own checked print file, so this one is only a convenience.
+            combined["print_file_error"] = str(exc)
     if args.json:
         _print_json({"pieces": reports, "combined": combined} if combined else reports[0])
     else:
         texts = [render_summary(report, verbose=args.verbose) for report in reports]
         if combined:
-            texts.append(render_combined(combined))
+            texts.insert(0, render_combined(combined))
         print("\n\n".join(texts))
     verdict = combined["verdict"] if combined else reports[0]["verdict"]
     if verdict.startswith("FAIL"):
@@ -421,22 +442,27 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 def _cmd_strength(args: argparse.Namespace) -> int:
     from . import paths as pths
-    from .strength import compare_strengths, render_strengths
+    from .strength import add_strengths, compare_strengths, render_strengths
 
-    model = Path(args.file).resolve()
-    if not model.is_file():
-        print(f"error: model file not found: {model}", file=sys.stderr)
-        return 2
+    copies = Counter(Path(name).resolve() for name in args.file)
+    for model in copies:
+        if not model.is_file():
+            print(f"error: model file not found: {model}", file=sys.stderr)
+            return 2
     try:
-        brief, _ = _load_verify_brief(args, model, pths.default_output_dir(model))
-        result = compare_strengths(
-            model,
-            brief,
-            pths.load_config(),
-            slice_enabled=not args.no_slice,
-            slicer_backend=args.slicer,
-            timeout=args.timeout,
-        )
+        results = []
+        for model, count in copies.items():
+            brief, _ = _load_verify_brief(args, model, pths.default_output_dir(model))
+            result = compare_strengths(
+                model,
+                brief,
+                pths.load_config(),
+                slice_enabled=not args.no_slice and all(r["basis"] == "sliced" for r, _ in results),
+                slicer_backend=args.slicer,
+                timeout=args.timeout,
+            )
+            results.append((result, count))
+        result = add_strengths(results)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -465,6 +491,7 @@ def _named_file_arg(value: str) -> tuple[str, str]:
 def _cmd_preview(args: argparse.Namespace) -> int:
     from . import paths as pths
     from .draft import NOTICE, Idea, draw_draft, draw_ideas
+    from .printability import describe
 
     models = [Path(f).resolve() for f in args.file]
     around = dict(args.around)
@@ -484,7 +511,7 @@ def _cmd_preview(args: argparse.Namespace) -> int:
             if args.cut:
                 raise ValueError("--cut works with one file; draw the chosen idea on its own")
             ideas = [Idea(label, model, around=around) for label, model in zip(labels, models)]
-            result = draw_ideas(folder, ideas, title=args.title or "Ideas", front=args.front, below=args.below)
+            result = draw_ideas(folder, ideas, title=args.title or "Ideas", front=args.front, view=args.view)
         else:
             result = draw_draft(
                 folder,
@@ -493,7 +520,7 @@ def _cmd_preview(args: argparse.Namespace) -> int:
                 around=around,
                 cut=args.cut,
                 front=args.front,
-                below=args.below,
+                view=args.view,
             )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -504,6 +531,11 @@ def _cmd_preview(args: argparse.Namespace) -> int:
         print(f"{NOTICE}: {result['jpg']}")
         if result.get("html"):
             print(f"3D view: {result['html']}")
+        ratings = result["printing"] if several else {labels[0]: result["printing"]}
+        for name, rating in ratings.items():
+            print(f"{name}: {describe(rating)}" + "".join(f"\n  - {reason}" for reason in rating["reasons"]))
+        for warning in result["warnings"]:
+            print(f"Check: {warning}")
     return 0
 
 
@@ -764,7 +796,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_init_job)
 
     p = sub.add_parser("verify", help="Verify printability: static checks, use-case rules, optional slicing.")
-    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces of a split part to check their combined budget")
+    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces of a split part to check them together, and a piece twice when it is printed twice")
     p.add_argument("--brief", help="print-brief.json path")
     p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, git-ignored)")
     p.add_argument("--preview", action=argparse.BooleanOptionalAction, default=False, help="Also write preview.svg")
@@ -781,7 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_verify)
 
     p = sub.add_parser("strength", help="Slice the part at light, normal and strong and compare grams and time.")
-    p.add_argument("file", help="STL, 3MF, OBJ, PLY or STEP file")
+    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces for their sum, and a piece twice when it is printed twice")
     p.add_argument("--brief", help="print-brief.json path")
     p.add_argument("--no-slice", action="store_true", help="Rough estimates only")
     p.add_argument("--slicer", help="bambu-studio | orcaslicer | prusaslicer | auto")
@@ -798,7 +830,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--with", dest="around", action="append", type=_named_file_arg, default=[], metavar="NAME=FILE", help="Stand-in for something the part is used with; repeatable")
     p.add_argument("--cut", type=_axis_position_arg, metavar="AXIS=MM", help="Also show the part cut open, e.g. x=20")
     p.add_argument("--front", choices=FRONTS, default="-y", help="Side the user looks at (default -y); write --front=-x for negative axes")
-    p.add_argument("--below", action="store_true", help="Look from underneath, for parts under a desk or shelf")
+    p.add_argument("--view", choices=list(VIEWS), default="above", help="below: from underneath, for parts under a desk or shelf; top or straight: for flat things")
     p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, or .../ideas/ for several files; git-ignored)")
     p.add_argument("--title")
     p.add_argument("--json", action="store_true")

@@ -15,7 +15,7 @@ Verification itself does not edit a model. If the user asks for a redesign, a re
 Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
 
 ```bash
-<venv>/bin/3dps doctor --require 0.5.0
+<venv>/bin/3dps doctor --require 0.6.0
 ```
 
 If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
@@ -43,7 +43,7 @@ Don't assume a joint's purpose or a material's fitness silently. Unknown or miss
 
 Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`), `--use-case`, `--material`, `--printer`, `--strength`, `--json`, `--timeout`.
 
-- Pass **all pieces of a split part in one command**. Each gets its own report without the budget, and `All pieces together` checks the budget against their sum (sliced only if every piece was sliced); relay both.
+- Pass **all pieces of a split part in one command**. Each gets its own report without the budget, and `All pieces together` checks the budget against their sum (sliced only if every piece was sliced); relay both. Name a piece twice when it is printed twice.
 - The terminal summary is the report: verdict, material, what changed since the last and first run, and what can be improved. Relay it in chat. **Do not write extra report, summary or notes files.**
 - Everything generated goes to `<file-dir>/3dps-output/<stem>/`, which ignores itself in git: one `report.json` and one picture `changes.jpg`/`.svg` (both overwritten each run), a small `history.npz` behind the picture, and, when sliced, `ready.3mf` + G-code. Avoid `--out`; a custom folder is not git-ignored. The input is never modified. If older `*.verify/` folders are present, tell the user they can be deleted, but do not delete them unasked.
 - Models other than STL use a folder with their suffix, such as `3dps-output/part.step/`.
@@ -97,11 +97,12 @@ It writes no files. Offer it when the part is heavier or slower than the user ex
 
 - Mesh: readable, watertight, consistent winding, bodies count (vs declared `bodies`), floating components, plausible units, bed fit/rotation, seated at Z=0, bed contact area.
 - Supports/overhangs: non-bridge overhang area beyond material/calibration limit (with 0.5° float tolerance so exact 45° chamfers pass), worst angle, estimated support footprint/grams; true bridges classified by opposing supports with span vs guideline; candidate orientations (deduplicated).
+- **Hard to print** (`PRINT-001`): thin free-standing sticks that wobble, and layers with dozens of small islands that leave strings. The geometry is valid and the slicer does not complain, so say clearly that the print will probably fail or look bad, and offer a sturdier design.
 - Floors and flat sections: thinner than the use-case wall minimum → `FLOOR-001` warning, below half of it → error. A thin floor can be fine when nothing loads it; ask the user rather than assuming.
 - Bed areas the printer keeps clear, read from the configured machine preset (`BED-006`).
 - Enclosure for large ABS/ASA/PA parts and all PC (`MAT-009`): ask the user, then save it with `3dps setup preferences --enclosure yes|no`.
 - Walls: inward ray-cast wall thickness vs nozzle and use-case floor, sampled from largest faces first and weighted by face area; spots listed; failed measurement caps at CAUTION.
-- Fits (the tool never measures gaps in the model; when you have the source, check that it really uses `designed_mm`): declared clearances vs `press/snug/removable/sliding/rotating` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
+- Fits (the tool never measures gaps in the model; when you have the source, check that it really uses `designed_mm`): declared clearances vs `press/snug/removable/sliding/rotating/loose` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
 - Material/use case: material recommendation, UV/outdoor and hot/dishwasher service-temperature limits, wet/chemical notes, impact/brittleness for rough use, load-direction vs layer lines. Unknown load direction (`LOAD-002`), or `mechanical-load` with no load declared (`LOAD-003`), caps at CAUTION: ask the user, do not guess to clear it.
 - **printlint** cross-check (MIT v0.7.0): independent evidence; extra findings are included, duplicates collapsed; a printlint execution error is reported (`LINT-ERR`) and caps at CAUTION rather than looking clean.
 - **Material-saving pass**: heuristic grams (part + supports + purge + coupon) and time, plus **sliced measured** per-copy grams/time and whole-job totals (`per-copy × quantity + coupon`); budgets checked against the **same job scope** (`max_material_g`, `max_time_min`, `max_cost` with `material_cost_per_g` or config `defaults.price_per_g`). Unmeasured budgets or missing price are warnings (CAUTION), never silent passes. Savings tips never go below the use-case floors (e.g. no lowering infill below the preset floor). Present trade-offs, never silently weaken the part.
@@ -131,7 +132,7 @@ Coupon material counts toward the budget trade-off; mention it. When slicing is 
 
 ## 5. Apply or offer improvements
 
-`Can be improved (mode: …)` lists every open issue and saving. The mode is the user's setup choice; anything they say in this conversation overrides it. If `doctor` shows `improvement_mode` as not chosen, ask once and save it with `3dps setup preferences --improvements ask|auto`.
+`Can be improved (mode: …)` lists every open issue and saving. The mode is the user's setup choice; anything they say in this conversation overrides it. If it is not chosen, work as `ask`; offer `auto` (`3dps setup preferences --improvements ask|auto`) when the user keeps accepting everything.
 
 - **ask**: show the numbered list with expected savings, let the user pick, then apply only those.
 - **auto**: apply items tagged `auto` in the parametric source, re-export and re-verify, for at most 3 rounds. Support fixes are never `auto`, even when a redesign would solve them. Stop earlier if a round brings no gain. Then present items tagged `ask user`.

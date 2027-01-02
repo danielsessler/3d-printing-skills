@@ -237,6 +237,10 @@ def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
         size = " × ".join(f"{v:g}" for v in report["metrics"]["extents_mm"])
         lines.append(f"Size: {size} mm, assuming the file is in millimetres (this format has no units)")
 
+    gap = report["metrics"].get("smallest_gap_mm")
+    if gap is not None:
+        lines.append(f"Smallest gap between the {report['metrics']['body_count']} separate bodies: {gap:g} mm, measured in the model")
+
     sliced_now = bool(sliced and sliced.get("job_total_g") is not None)
     if last:
         lines += ["", _change_line("Since last run", last, sliced_now)]
@@ -353,4 +357,6 @@ def render_combined(combined: dict[str, Any]) -> str:
         f"All pieces together: {combined['verdict']}",
         f"Material: {combined['total_g']:g} g, {minutes} [{combined['basis']}]",
     ]
+    if combined.get("print_file"):
+        lines.append(f"One print file with all pieces: {combined['print_file']}")
     return "\n".join(lines + [f"  {p['message']}" for p in combined["problems"]])

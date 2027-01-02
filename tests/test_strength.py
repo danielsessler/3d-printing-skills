@@ -50,7 +50,7 @@ def test_comparison_falls_back_to_marked_estimates(fixtures):
     assert result["basis"] == "estimated" and grams == sorted(grams) and grams[0] < grams[-1]
     text = render_strengths(result)
     assert "strong  4 walls, 30% infill" in text.split("← current")[0].splitlines()[-1]
-    assert "exaggerate" in text
+    assert "Not sliced" in text and "min" not in text.split("Not sliced")[0].split("infill: ")[1]
 
 
 def test_comparison_never_mixes_slices_and_estimates(fixtures, monkeypatch):
@@ -85,3 +85,42 @@ def test_strength_can_be_set_for_a_job_and_for_one_run(fixtures, tmp_path, capsy
     capsys.readouterr()
     main(["verify", str(fixtures["cube"]), "--no-slice", "--no-renders", "--strength", "strong", "--json"])
     assert json.loads(capsys.readouterr().out)["snapshot"]["settings"]["perimeters"] == 4
+
+
+def test_pieces_are_added_up_and_repeats_counted(fixtures, capsys):
+    cube, thin = str(fixtures["cube"]), str(fixtures["overhang_t"])
+
+    def grams(*files):
+        assert main(["strength", *files, "--no-slice", "--json"]) == 0
+        return [level["grams"] for level in json.loads(capsys.readouterr().out)["levels"]]
+
+    one, other = grams(cube), grams(thin)
+    assert grams(cube, thin, cube) == pytest.approx([2 * a + b for a, b in zip(one, other)])
+    main(["strength", cube, cube, "--no-slice"])
+    assert "for all 2 pieces" in capsys.readouterr().out
+
+
+def test_a_piece_printed_twice_is_verified_once(fixtures, tmp_path, capsys):
+    main(["verify", str(fixtures["cube"]), str(fixtures["cube"]), "--no-slice", "--no-renders", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert len(data["pieces"]) == 1
+    single = data["pieces"][0]["material_report"]["estimated"]
+    assert data["combined"]["total_g"] == pytest.approx(2 * single["per_unit_g"], abs=0.02)
+
+
+def test_pieces_share_one_print_file_when_the_slicer_can(fixtures, tmp_path, capsys, monkeypatch):
+    import threedps.verify as V
+
+    calls = []
+
+    def fake(stl, out, *, more=None, **kwargs):
+        calls.append([stl.name if hasattr(stl, "name") else str(stl), *(p.name for p in more or [])])
+        out.mkdir(parents=True, exist_ok=True)
+        return {"available": True, "failed": False, "total_g": 5.0, "time_min": 10.0, "warnings": [], "artifact_3mf": str(out / "ready.3mf")}
+
+    monkeypatch.setattr(V, "slice_model", fake)
+    cube, thin = str(fixtures["cube"]), str(fixtures["thin_wall"])
+    main(["verify", cube, thin, cube, "--no-renders"])
+    out = capsys.readouterr().out
+    assert calls[-1] == ["cube.stl", "cube.stl", "thin_wall.stl"]
+    assert "One print file with all pieces: " in out and "all-pieces/ready.3mf" in out

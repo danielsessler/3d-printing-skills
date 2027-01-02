@@ -10,6 +10,44 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 - Add **fillets/ribs** at inside corners and stress risers; sharp internal corners concentrate stress. Reinforce screw bosses with ribs; avoid relying on a single perimeter around a hole.
 - Geometry rules are heuristics — structural parts need a physical load test before trusting them. Say so.
 
+## Shapes an FDM printer likes
+
+Beauty and easy printing go together when the shape comes from what the nozzle does well.
+
+| Works well | Instead of |
+| --- | --- |
+| Closed walls that twist, swell, pleat or wave (`vase`), leaning less than 45° | Lace, lattices and woven strands |
+| Facets, steps and visible layer lines used on purpose | Many thin spikes, petals or leaves |
+| Flat panels with cut-outs, printed lying down, then slotted or screwed together | The same openwork standing upright |
+| Few large openings with pointed or arched tops and bridges between them of 4 mm or more | Many small holes with 1–2 mm between them |
+| Relief up to 1–2 mm deep on a closed wall | Free-standing details |
+| Bars as thick as a tenth of their height, tied together every 30 mm, or bought rods | Cages of thin upright bars |
+| One to five pieces with a large flat side on the bed | Dozens of small pieces to put together |
+| Translucent walls of 0.8–1.2 mm, where thickness draws the pattern in the light | Holes that let the light through |
+| A second colour by changing the filament at one height | Small inlays in many colours |
+
+Warning signs: more than about 12 separate small islands in one layer, sticks more than ten times as tall as they are thick, a foot smaller than a stamp under a tall part, more than 24 hours of printing. Petals, feathers and leaves work as overlapping relief on a closed body, or as single flat pieces of at least 2 mm.
+
+## Long spans and constant load
+
+- Plastic **creeps**: under a constant load it keeps sagging for months. Expect two to four times the first deflection (heuristic; worst for PLA in warm rooms and for thin plates).
+- Estimate a beam or plate resting on both ends with the load in the middle as `F·L³ / (48·E·I)`, with `E` about 2000–3000 MPa for solid PLA, less for PETG and much less for sparse infill. Aim for well below 1 mm at first.
+- Height helps most: a rib twice as high is eight times as stiff. Use deep ribs or a folded edge along the span instead of a thicker plate, and put joints away from the middle.
+- Above roughly 200–300 mm a wooden board, metal tube or extra leg is usually lighter, stiffer and cheaper. Offer it as `bought`, and say honestly what an all-printed version costs.
+
+## Held by weight, clips and furniture
+
+All values are heuristics; say "calculated", and test with the real thing.
+- **Held by weight**: it slides when the pull passes `weight × friction`. Count on 0.2 for felt and 0.5 for rubber on wood, and aim for twice the pull. Plastic is too light, so plan a closed chamber for a filling: loose nuts or coins about 4 g/cm³, sand 1.5 g/cm³.
+- **Snap arms**: bending strain is about `1.5 × thickness × travel ÷ length²`. For repeated use stay below 1% with PLA, 2% with PETG and 3% with ABS, ASA or PA. Too much? Make the arm longer, not thinner. Print it so that the layers run along the arm.
+- **Surfaces**: rubber and some glues can stain lacquered or waxed wood. Use wool felt on furniture, stuck to the printed part, and ask before gluing anything to rented or borrowed things.
+
+## Hanging things on a wall
+
+- Ask what the wall is made of. Plasterboard needs cavity anchors rated for the load, or screws into a stud; brick and concrete need plugs. The anchor, not the print, is often the weakest point.
+- Use at least two screws, with one near the top: a weight that sits far from the wall pulls on the upper screws with about `weight × distance from wall ÷ height between the upper screw and the lower edge`.
+- Give screw heads a flat seat with at least 4 mm of material under them, and leave room for the screwdriver.
+
 ## Supports and overhangs
 
 - Overhang angle is measured from vertical: 0° = vertical wall, 45° = typical safe limit, 90° = horizontal ceiling. Default limits: ~45° (PETG/ASA/ABS/TPU), ~50° (PLA); use calibrated `max_overhang_deg` if present.
@@ -18,6 +56,8 @@ Use-case presets set the floors; these are the reasons and practical techniques.
   - add **chamfers** (45° underside) or a **teardrop profile** for horizontal holes (`teardrop_hole` helper; roof on +Z);
   - split along a hidden plane and glue/screw/join (design alignment features, e.g. pins/pockets with 0.2–0.3 mm clearance);
   - redesign cantilevers as sloped/arched forms (≤45°) or add gussets.
+- **Engraved lines and text on the bed side**: keep grooves narrower than about 2 mm or give them a V shape; on a V-shaped or narrow groove no supports are needed.
+- **Text**: bold, without serifs, at least 6 mm high and 0.6 mm deep or raised. On the side of a part 0.6–0.8 mm deep also prints without supports. For anything smaller use notches or dots.
 - **Bridges** (horizontal spans between two supports) can print without support for short spans (~10–20 mm depending on cooling/material); keep spans short, add a mid-support feature, or allow supports. Long ceilings sag.
 - Overhangs start at the first layer above the bed; a small 45° chamfer on the bottom edge also helps first-layer elephants-foot and removal.
 
@@ -61,14 +101,40 @@ When the user asks for minimum material, try **cellular cut-outs** in wide, thin
 - Holes near the bed print slightly small/oval; add a small chamfer/counterbore. Vertical holes print roundest; horizontal holes in FDM sag/ovalise — use teardrops or print vertical where precision matters.
 - For FDM, hole diameters tend to come out undersized by ~0.1–0.4 mm depending on printer/material; calibrate with the coupon.
 - Per-side clearance defaults (heuristic, desktop FDM, 0.4 mm nozzle):
-  - press: 0–0.05
+  - press: −0.10–0.05 (negative = the part overlaps and is squeezed in)
   - snug: 0.05–0.15
   - removable: 0.15–0.30
   - sliding: 0.20–0.40
   - rotating: 0.25–0.50
+  - loose: 0.40 and more, for things dropped in with play on purpose
 - Standard clearance holes: M3 → 3.4 mm, M4 → 4.5 mm, M5 → 5.5 mm (nominal + ~0.4 mm). Heat-set inserts need the insert datasheet hole; bearings/magnets need their own pockets.
+- **Shafts for knobs and wheels**: ask for a photo of the end. Common ones are 6 mm with a flat side, 6 mm with teeth and a slit, and 6.35 mm (1/4 inch). A ruler cannot tell 6 from 6.35 mm. For teeth, use a plain round hole about 0.1–0.2 mm smaller than the tips and let them bite. Always print a test ring with several hole sizes first.
 - Declare every intended fit in `brief.clearances` with `kind` and `designed_mm` (the modelled per-side gap; add `measured_mm` after measuring a print); if you don't know the printer's real clearance, recommend a test coupon instead of guessing.
 - **Print-in-place / multiple bodies**: every body must touch the bed; leave ≥0.2–0.4 mm clearance between mating faces; declare `bodies` in the brief; verify checks clearance only if declared.
+
+## Short contact with food
+
+No home print is food-safe, so say that once. For cookie cutters and similar tools that touch raw dough for seconds, it helps to:
+- use fresh PLA or PETG without additives, a smooth shape without narrow corners, and no glue in the contact area;
+- wash by hand in lukewarm water right after use, never in the dishwasher, and throw it away when it is scratched or discoloured;
+- keep it away from hot food, drinks and anything that stays in contact for longer.
+
+Cutters: blade about 0.8 mm (two lines) and at least 7 mm deeper than the dough, a wide rim to press on, stamp lines 1–1.5 mm wide and 2–3 mm high, 0.8 mm gap between stamp and cutter (heuristics).
+
+## Things for small children
+
+Numbers from the toy safety rules (16 CFR 1501, EN 71-1, ASTM F963). Meeting them does not make a print a certified toy.
+- **Choking**, under 3 years: nothing that fits completely into a cylinder 31.7 mm wide and 57.1 mm deep, also not a piece that breaks off or a screw that comes loose. Make loose pieces larger than that in at least two directions.
+- **Fingers**: gaps between moving parts either below 5 mm or above 13 mm.
+- No sharp edges or points: round them by at least 2 mm. No magnets, button cells or long cords.
+- Prefer one thick piece over glued ones, and lay the layers so that wheels, ears and handles cannot snap off. Suggest pulling, twisting and dropping it hard before giving it away, and checking it for cracks now and then.
+
+## Printed in place
+
+- Moving parts that come off the printer assembled need a gap of 0.3–0.5 mm on every side, and every piece must stand on the bed by itself.
+- Give the gap no flat ceiling: shape axles and hinges as 45° cones, so that they print without supports and cannot fall out. A wheel pair can be one hourglass-shaped piece inside the body (`turned`).
+- Check the print position, not only the position in use: a car with such wheels prints lying on its side.
+- Declare the number of pieces as `bodies` and the gap as `rotating` or `sliding`. Print a small test with one joint first: if it is stuck, widen the gap by 0.1 mm.
 
 ## Assembly and motion
 

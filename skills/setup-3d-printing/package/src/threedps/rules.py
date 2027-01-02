@@ -31,11 +31,14 @@ def _merge_calibration(base: dict[str, Any], extra: dict[str, Any]) -> dict[str,
 
 FIT_TOLERANCES_MM = {
     # per-side clearance ranges for desktop FDM, heuristic defaults
-    "press": (0.0, 0.05),
+    # A press fit may overlap a little, such as a toothed shaft that bites into its hole.
+    "press": (-0.10, 0.05),
     "snug": (0.05, 0.15),
     "removable": (0.15, 0.30),
     "sliding": (0.20, 0.40),
     "rotating": (0.25, 0.50),
+    # Things dropped in with play on purpose, such as a bottle in a cup.
+    "loose": (0.40, 10.0),
 }
 
 SAFETY_TEXT = {
@@ -142,7 +145,7 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
         calibrated = isinstance(cal_clear.get(kind), (int, float)) and not confirmed
         if calibrated:
             target = float(cal_clear[kind])
-            low, high = max(0.0, target - 0.05), target + 0.05
+            low, high = max(-0.10 if kind == "press" else 0.0, target - 0.05), target + 0.05
         if value < low - 1e-9:
             _finding(
                 findings,
@@ -160,9 +163,9 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
                 severity="warning",
                 category="fits",
                 message=f"{name}: {label} per-side clearance {value:.2f} mm is looser than the {kind} range ({low:.2f}–{high:.2f} mm).",
-                fix=f"Tighten to about {low:.2f}–{high:.2f} mm per side if the fit matters.",
+                fix=f"Tighten to about {low:.2f}–{high:.2f} mm per side if the fit matters, or declare it as loose if the play is intended.",
             )
-        elif not calibrated and not confirmed:
+        elif not calibrated and not confirmed and kind != "loose":
             _finding(
                 findings,
                 fid=f"FIT-{idx}-CAL",
@@ -196,8 +199,12 @@ def estimate_material(
     volume = float(metrics.get("volume_mm3") or 0.0)
     area = float(metrics.get("surface_area_mm2") or 0.0)
     line_width = max(nozzle_mm * 1.05, 0.25)
-    shell_thickness = perimeters * line_width
-    shell_vol = min(volume, area * shell_thickness * 0.9)
+    # Fitted to 66 Bambu Studio slices of 22 parts; off by 5% (rms) on parts left out of the fit.
+    # Upright faces get walls, flat ones top and bottom layers, and thin parts are solid before either is full.
+    flat = float(metrics.get("flat_area_mm2", area / 3))
+    wanted = max(area - flat, 0.0) * perimeters * line_width + flat * 0.82
+    share = wanted / volume if volume > 0 else 0.0
+    shell_vol = volume * share / (1.0 + share**6) ** (1 / 6)
     interior = max(0.0, volume - shell_vol)
     infill_vol = interior * (infill_pct / 100.0)
     part_vol = shell_vol + infill_vol
@@ -217,7 +224,7 @@ def estimate_material(
     total_time_min = time_one_min * quantity + (float(coupon_time_min) if coupon_requested else 0.0)
     return {
         "method": "heuristic",
-        "note": "Heuristic estimate from mesh volume/surface area and use-case settings. Weight is typically within ±30%; time assumes a fast printer, can be off by half, and is longer on slower printers or with nozzles below 0.4 mm. Slice for measured values.",
+        "note": "Heuristic estimate from mesh volume/surface area and use-case settings. Weight is typically within ±15%; time assumes a fast printer, can be off by half, and is longer on slower printers or with nozzles below 0.4 mm. Slice for measured values.",
         "material": material_key,
         "density_g_cm3": density,
         "settings_used": {
@@ -633,13 +640,15 @@ def evaluate(
         o_fix = "Reorient the part so overhangs stay <= the limit, or replace overhangs with chamfers/teardrops."
         if orient_advice:
             o_fix += f" Candidate orientation: rotate xyz {orient_advice['euler_xyz_deg']}° (overhang {orient_advice['overhang_area_mm2']:.0f} mm²)."
+        count = int(overhang.get("patches") or 0)
+        patches = f"; {count} places, the largest {overhang.get('largest_patch_mm2')} mm²" if count > 1 else ""
         if supports_allowed:
             _finding(
                 findings,
                 fid="SUP-001",
                 severity="warning",
                 category="supports",
-                message=f"Supports needed: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°); est. support material ~{est_support_g:.1f} g. Supports are allowed by the brief.",
+                message=f"Supports needed: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°{patches}); est. support material ~{est_support_g:.1f} g. Supports are allowed by the brief.",
                 fix=o_fix,
                 location=overhang.get("spots", [])[:3],
             )
@@ -649,7 +658,7 @@ def evaluate(
                 fid="SUP-002",
                 severity="error",
                 category="supports",
-                message=f"Supports required: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°), but supports are not allowed by the brief (use-case policy: {preset.get('supports_policy')}).",
+                message=f"Supports required: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°{patches}), but supports are not allowed by the brief (use-case policy: {preset.get('supports_policy')}).",
                 fix=o_fix + " Or confirm supports by setting brief.supports_allowed=true (material/time cost will be counted).",
                 location=overhang.get("spots", [])[:3],
             )
@@ -706,10 +715,10 @@ def evaluate(
         )
         coupon_recommended = True
     if isinstance(min_mm, (int, float)):
-        frac = max(
-            float(thin.get("thin_fraction") or 0.0),
-            float(thin.get("thin_area_fraction") or 0.0),
-        )
+        frac = float(thin.get("thin_area_fraction") or 0.0)
+        # Engraved text or sharp ribs have many tiny faces: they count by area, not by number.
+        if float(thin.get("thin_area_mm2") or 0.0) >= 10.0:
+            frac = max(frac, float(thin.get("thin_fraction") or 0.0))
         if min_mm < printable_min and frac > 0.01:
             _finding(
                 findings,
@@ -721,7 +730,8 @@ def evaluate(
                 location=thin.get("spots", [])[:5],
             )
         elif min_mm < floor:
-            sev = "error" if frac > 0.02 else "warning"
+            speck = float(thin.get("thin_area_mm2") or 0.0) < 1.0 and frac < 0.0005
+            sev = "error" if frac > 0.02 else "info" if speck else "warning"
             _finding(
                 findings,
                 fid="WALL-002",
@@ -733,6 +743,34 @@ def evaluate(
             )
         if frac <= 0.02 and min_mm < floor * 1.1:
             coupon_recommended = True
+
+    if metrics.get("layers"):
+        from .printability import LEVELS, judge_layers
+
+        hard, reasons = judge_layers(metrics["layers"])
+        if hard:
+            _finding(
+                findings,
+                fid="PRINT-001",
+                severity="warning",
+                category="printing",
+                message=f"{'Hard to print' if hard == len(LEVELS) - 1 else 'Needs care while printing'}: {'; '.join(reasons)}.",
+                fix="Make free-standing parts at least 4 mm thick or a tenth of their height, join them more often, "
+                "print openwork lying flat as separate panels, or use fewer and larger openings.",
+            )
+            coupon_recommended = True
+
+    gap = metrics.get("smallest_gap_mm")
+    if gap is not None and gap < 0.2:
+        _finding(
+            findings,
+            fid="GAP-001",
+            severity="warning",
+            category="fits",
+            message=f"Two separate bodies are only {gap:g} mm apart, so they will probably fuse while printing.",
+            fix="Leave 0.3–0.5 mm between pieces that have to move, or join them if they belong together.",
+        )
+        coupon_recommended = True
 
     floors = metrics.get("thin_floors") or {}
     thinnest = floors.get("min_mm")
@@ -821,12 +859,17 @@ def evaluate(
                 calibration.get("max_overhang_deg") is not None
             ):
                 skip_rules.add("P005")
+            arches = metrics.get("overhang") or {}
+            if arches.get("small_arch_area_mm2") and not arches.get("area_mm2"):
+                skip_rules.add("P005")
             if ids & {"WALL-001", "WALL-002", "FLOOR-001"}:
                 skip_rules.add("P006")
             for f in lint_result.get("failed_findings") or []:
                 rule = str(f.get("rule") or "")
                 if rule in skip_rules:
                     continue
+                if rule == "P006" and isinstance(min_mm, (int, float)) and min_mm >= floor - 0.02:
+                    continue  # exactly at the minimum, which printlint rounds down
                 sev = "error" if (f.get("severity") == "error" and rule in strict_rules) else "warning"
                 _finding(
                     findings,

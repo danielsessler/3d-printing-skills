@@ -39,6 +39,54 @@ def overhang_limit_deg(brief: dict[str, Any], material: dict[str, Any]) -> float
     return float(material.get("max_overhang_deg", 45.0) if calibrated is None else calibrated)
 
 
+def slice_options(brief: dict[str, Any], config: dict[str, Any], *, supports: bool) -> dict[str, Any]:
+    """Arguments for slice_model that follow from the brief and the workshop."""
+    context = resolve_context(brief)
+    preset = context["preset"]
+    perimeters, infill_pct = print_settings(brief, preset)
+    slicer = config.get("slicer") if isinstance(config.get("slicer"), dict) else {}
+    return {
+        "config": config,
+        "material_key": context["material_key"],
+        "printer_name": brief.get("printer"),
+        "nozzle_mm": float(brief.get("nozzle_mm") or 0.4),
+        "layer_height_mm": float(brief.get("layer_height_mm") or 0.2),
+        "supports_enabled": supports,
+        "perimeters": perimeters,
+        "infill_pct": infill_pct,
+        "infill_pattern": preset.get("infill_pattern"),
+        "bed_type": slicer.get("bed_type"),
+        "overhang_limit_deg": overhang_limit_deg(brief, context["material"]),
+        "flow_multiplier": float((brief.get("calibration_overrides") or {}).get("flow_multiplier") or 1.0),
+    }
+
+
+def slice_together(
+    models: list[Path], brief: dict[str, Any], config: dict[str, Any], out_dir: Path, *, supports: bool, backend: str | None, timeout: int
+) -> str | None:
+    """One print file with all pieces, already checked one by one. None when the slicer cannot do it."""
+    from . import paths as pths
+
+    prepared = apply_config_defaults(brief if "_explicit_fields" in brief else normalize_brief(brief), config)
+    pths.prepare_output_dir(out_dir)
+    with tempfile.TemporaryDirectory(prefix="3dps-pieces-") as tmp:
+        files = {}
+        for model in dict.fromkeys(models):
+            files[model] = Path(tmp) / str(len(files)) / f"{model.stem}.stl"
+            files[model].parent.mkdir()
+            load_mesh(model).export(str(files[model]))
+        first, *rest = (files[m] for m in models)
+        result = slice_model(
+            first,
+            out_dir,
+            backend=backend or prepared.get("slicer") or "auto",
+            timeout=timeout,
+            more=rest,
+            **slice_options(prepared, config, supports=supports),
+        )
+    return result.get("artifact_3mf") if result.get("available") and not result.get("failed") else None
+
+
 # Bambu Studio placed parts 3 mm from a blocked area and refused them at 2 mm.
 _BLOCKED_AREA_MARGIN_MM = 2.5
 
@@ -100,7 +148,6 @@ def verify_model(
     layer_height = float(effective_brief.get("layer_height_mm") or 0.2)
 
     overhang_limit = overhang_limit_deg(effective_brief, material)
-    flow_multiplier = float(calibration.get("flow_multiplier") or 1.0)
 
     min_wall = max(float(preset.get("min_wall_mm", 1.2)), nozzle)
 
@@ -162,26 +209,14 @@ def verify_model(
         slice_result: dict[str, Any] | None = None
         slice_attempt: dict[str, Any] | None = None
         if slice_enabled:
-            perimeters, infill_pct = print_settings(effective_brief, preset)
+            options = slice_options(effective_brief, config, supports=supports_enabled)
             backend = slicer_backend or effective_brief.get("slicer") or "auto"
-            cfg_slicer = config.get("slicer") if isinstance(config.get("slicer"), dict) else {}
             raw_slice = slice_model(
                 tool_path,
                 out,
                 backend=backend,
-                config=config,
-                material_key=material_key,
-                printer_name=effective_brief.get("printer"),
-                nozzle_mm=nozzle,
-                layer_height_mm=layer_height,
-                supports_enabled=supports_enabled,
-                perimeters=perimeters,
-                infill_pct=infill_pct,
-                infill_pattern=preset.get("infill_pattern"),
-                bed_type=cfg_slicer.get("bed_type"),
-                overhang_limit_deg=overhang_limit,
-                flow_multiplier=flow_multiplier,
                 timeout=timeout,
+                **options,
             )
             if raw_slice.get("available", True):
                 slice_result = raw_slice
@@ -212,19 +247,8 @@ def verify_model(
                     coupon_stl,
                     out / "coupon",
                     backend=backend,
-                    config=config,
-                    material_key=material_key,
-                    printer_name=effective_brief.get("printer"),
-                    nozzle_mm=nozzle,
-                    layer_height_mm=layer_height,
-                    supports_enabled=False,
-                    perimeters=perimeters,
-                    infill_pct=infill_pct,
-                    infill_pattern=preset.get("infill_pattern"),
-                    bed_type=cfg_slicer.get("bed_type"),
-                    overhang_limit_deg=overhang_limit,
-                    flow_multiplier=flow_multiplier,
                     timeout=timeout,
+                    **{**options, "supports_enabled": False},
                 )
                 slice_result["coupon_slice"] = {
                     "available": coupon_res.get("available"),
