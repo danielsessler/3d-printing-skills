@@ -47,7 +47,7 @@ Put every picture **in the chat**: inline if your interface can display images o
 Use the shared environment created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`). Check with:
 
 ```bash
-<venv>/bin/3dps doctor --require 0.6.0
+<venv>/bin/3dps doctor --require 0.7.0
 ```
 
 If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
@@ -61,7 +61,9 @@ Inside generated scripts the helper library is importable as `threedps.helpers` 
 
 Reuse anything the user already said, and look up sizes of known products yourself. For an unnamed product draw a typical one, say so, and ask for the model. Sketch the ideas in your **first reply** whenever you can, and ask your questions below the picture. Is there a deadline, or does someone else print it? Settle that first, because it rules out slow prints and second attempts. Otherwise ask first only when you could not even sketch without the answer, such as what the part is for. Find out **where it will stand or hang and from which side it is reached**: on a shelf, in a drawer, under a desk. With the ideas, ask only what decides between them or changes the overall size; leave everything else for the draft. Fill other gaps with defaults and list them in `brief.assumptions`.
 
-If exact sizes are missing, ask for a photo taken straight on with a ruler beside the object, which most people find easier than calipers. Ask for the outline too: "9 cm wide" can be round or square. Published sizes are outer sizes; the one that decides the fit, such as the thickness of a grip, usually has to be measured.
+Run `<venv>/bin/3dps log show` once: it lists what worked and failed in the user's earlier prints, such as gaps that fit and fixes that helped. Use that before general rules, and say so in half a sentence.
+
+If exact sizes are missing, ask for a photo taken straight on with a ruler beside the object, which most people find easier than calipers. **Is the outline itself what matters** (a tool insert, a shadow board, a cradle for an odd shape)? Then trace it from a photo on a printed sheet: `references/tracing.md`. Ask for the outline too: "9 cm wide" can be round or square. Published sizes are outer sizes; the one that decides the fit, such as the thickness of a grip, usually has to be measured.
 
 What the brief needs by the time you build (fields of `brief.json`):
 - **What is it for?** → `use_case`: `decorative`, `household`, `dirty-workshop` (rough, grimy, knocked-about workshop use → must be sturdy), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. Aliases like `dirty`, `rough`, `toy`, `flex` are accepted.
@@ -195,14 +197,35 @@ Rules of thumb (details and numbers in `references/design-rules.md` and `referen
 - **Floors from the use-case preset** (`3dps presets --json`): minimum wall thickness, perimeters, infill %, support policy, orientation priority. `dirty-workshop` = sturdy/impact-tolerant (≥1.6 mm walls / 3–4 perimeters, ≥25% infill, impact-friendly material like PETG/ASA, load along layers).
 - **Supports**: avoid by design by default. Keep overhangs within the material limit (often 45° from vertical; PLA ~50°); use chamfers, teardrops for horizontal holes, split parts along hidden planes, or rotate. When a shape cannot print cleanly in any orientation, **suggest printing it as several pieces** to screw or glue together (see Splitting below). Never rely on supports unless the user allows them or confirms after you show the cost.
 - **Strength follows layers**: FDM parts are weakest across Z. Orient so tension/impact runs in XY; add fillets/ribs at stress risers; avoid loading screw bosses/necks across layers. Geometry checks are heuristics — tell the user a physical load test is required for structural parts.
-- **Fits**: default 0.2 mm per side clearance for sliding/removable fits; holes for M3 ≈ 3.4 mm; declare each fit in `clearances` with `designed_mm` and print a test coupon when uncertain. Never assume a joint's intent — it is declared by the user.
+- **Bought hardware**: take hole sizes from `3dps hardware M3` or `3dps hardware 608`, or cut them with `screw_hole(part, "M3", x, y, use="clear"|"pilot"|"insert", head="top")` and `nut_pocket`. Ask for the measured size of bearings, magnets and inserts.
+- **Fits**: default 0.2 mm per side clearance for sliding/removable fits; declare each fit in `clearances` with `designed_mm` and print a test coupon when uncertain. Never assume a joint's intent — it is declared by the user.
 - **Large ABS/ASA/PA parts and all PC**: need an enclosure (`MAT-009`). Ask whether the printer has one and save it with `3dps setup preferences --enclosure yes|no`.
 - **Material choice**: match environment (UV → ASA/PETG, not PLA in sun; heat → ABS/ASA/PA/PC; tough/rough → PETG/ASA; flex → TPU). Check `3dps presets --json`.
 - **Material saving**: prefer shell + infill over solid blocks; avoid supports via geometry; keep walls at the use-case floor (not below); hollow/tray where appropriate; split oversized or overhang-heavy parts; use a small test coupon instead of reprinting the whole part blindly. Always show the trade-off ("saves X g/time, reduces Y") rather than silently weakening the part.
 - **If `minimize_material` is true**: once the solid part is right, try symmetric cut-outs on wide, thin sections with `3dps lighten` (or `lighten_stl` in `part.py`) and the user's `cutout_shape`. Read "Geometric lightweighting" in `references/design-rules.md` first. In short: keep them out of load paths, holes, fits and visible faces; verify both the solid and the lightened part; keep the lightened one only if it really saves plastic or time without a worse verdict. `skeleton` is a heuristic rib network, not FEA, so loaded parts need a physical load test.
 - **High-risk uses** (food, child, medical, mains, pressure, overhead, safety-critical): still model/verify geometry if asked, but do not claim safety; state certification limits. The safety gate is a ceiling that caps the verdict at CAUTION, never a passing grade.
 
-Useful helpers (from `threedps.helpers`): `box`, `cylinder`, `tube`, `prism`, `hole`, `clearance_hole`, `teardrop_hole`, `tray`, `tray_lid`, `bracket_plate`, `l_bracket`, `at`, `seat`, `bounding_box_mm`, `export_part`, `check_export`. See `references/build123d-cookbook.md`.
+Useful helpers (from `threedps.helpers`): `box`, `cylinder`, `tube`, `prism`, `hole`, `clearance_hole`, `teardrop_hole`, `screw_hole`, `nut_pocket`, `traced`, `tray`, `tray_lid`, `bracket_plate`, `l_bracket`, `at`, `seat`, `bounding_box_mm`, `export_part`, `export_assembled`, `check_export`. See `references/build123d-cookbook.md`.
+
+### Parts that fit together
+
+Whenever two printed parts, or a part and a bought one, have to fit, **measure the gap in the model** instead of trusting the number you meant to use:
+
+1. Say in `brief.json` which parts form the joint and along which axis they go together: `{"name": "lid", "kind": "removable", "designed_mm": 0.25, "between": ["lid", "box"], "axis": "z"}`. For a shaft the axis is its own.
+2. Besides the print files, let `part.py` export every part where it sits when assembled. Model bought parts as simple solids of their real size:
+   ```python
+   export_assembled({"box": box_shape, "lid": at(lid_shape, 0, 0, 30)}, Path(__file__).parent / "3dps-output" / "assembled")
+   ```
+3. Check them, with every movement that has to work: taking the lid off, opening the door, pushing the insert in.
+   ```bash
+   <venv>/bin/3dps fit 3dps-output/assembled/*.stl --brief brief.json --slide lid=z:20 --turn door=x:110@0,10,5
+   ```
+
+Fix every error in the source before you go on. A snap hook that has to bend is expected to hit on its way; check its bending instead (`references/design-rules.md`).
+
+### Light and strong: real optimization
+
+For a loaded part where weight or stiffness really matters (a bracket, an arm, a hook for several kilograms), the optional tool `topopt` calculates where material is needed from your loads. Offer it with its cost, never as the default: a plain bracket with a rib is usually good enough, cheaper to change and easier to print. It needs a separate installation, which the user must approve. Steps, limits and the input helper are in `references/strength-optimization.md`.
 
 ### Removing and hollowing material
 
@@ -266,6 +289,8 @@ Run with `<venv>/bin/python part.py`. STL is required; STEP can be exported alon
 <venv>/bin/3dps verify ./print-jobs/<slug>/part.stl --brief ./print-jobs/<slug>/brief.json
 ```
 
+With parts that fit together, add `--assembled ./print-jobs/<slug>/3dps-output/assembled/*.stl` and the same `--slide` and `--turn`, so that the measured gaps and collisions count in the verdict.
+
 This runs static checks + use-case/material rules + material-saving report and, when a slicer is configured, a headless slice for a **READY (sliced)** verdict. The printed summary is the report; read it even when the exit code is 1 (CAUTION) or 2 (FAIL). Generated files stay in the git-ignored `3dps-output/` folder beside the part. **Do not write extra report, summary or notes files.**
 
 The summary ends with `Can be improved (mode: ask|auto)`, following the user's setup choice:
@@ -299,5 +324,15 @@ Then write a **short** message in this order, and leave out what does not apply:
 4. The strength table, which level the file uses, and your recommendation.
 5. At most two improvements that are worth it, with saving and drawback. For a revision, say what changed and what it saved, and show `changes.jpg`.
 6. What is assumed or unproven, in one line, and one question, such as what does not fit after the first print. Use the answer for the next version.
+
+**When the user tells you how a print came out, log it**, in this or any later conversation, also when it went well. Ask at most one short question for what is missing, and never for fields they did not bring up.
+
+```bash
+<venv>/bin/3dps log add part.stl --result success --fit lid=good
+<venv>/bin/3dps log add part.stl --result fail --problem warping --notes "left corner"
+<venv>/bin/3dps log add part.stl --result success --solved warping --fix "8 mm brim"
+```
+
+`--fit` takes the names from the brief with `good`, `tight` or `loose`. Say in one sentence what was learned. After a failure change **one** thing at a time; otherwise nobody knows what helped. The log stays on this computer.
 
 **If someone else prints it**, add a short message to forward: which file first, material, layer height, walls, infill, supports, and how to choose between variants.

@@ -10,6 +10,7 @@ All state is user-level so the skills work from any project directory. Nothing i
 | Data dir | `~/.local/share/3d-printing-skills/` | `THREEDPS_DATA_DIR` |
 | Shared venv | `<data dir>/venv` | `THREEDPS_VENV` |
 | Config file | `<config dir>/config.json` | — |
+| Print log | `<data dir>/prints.json` | — |
 
 Environment variable names must start with a letter (shell limitation), hence `THREEDPS_*`.
 

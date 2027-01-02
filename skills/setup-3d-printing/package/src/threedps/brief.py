@@ -79,7 +79,7 @@ DEFAULT_BRIEF: dict[str, Any] = {
 }
 
 
-CLEARANCE_FIELDS = {"name", "kind", "designed_mm", "measured_mm", "notes"}
+CLEARANCE_FIELDS = {"name", "kind", "designed_mm", "measured_mm", "between", "axis", "notes"}
 CALIBRATION_FIELDS = {"clearance_mm", "max_overhang_deg", "shrinkage_pct", "flow_multiplier"}
 
 
@@ -342,6 +342,18 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             if value < 0 and str(clean.get("kind") or "").lower() != "press":
                 raise BriefError(f"clearances[{idx}].{field} can only be negative (an overlap) for a press fit")
             clean[field] = value
+        between = clean.get("between")
+        if between is not None:
+            if not isinstance(between, list) or len(between) != 2 or any(not isinstance(n, str) or not n.strip() for n in between) or between[0] == between[1]:
+                raise BriefError(f"clearances[{idx}].between must name the two parts of the joint, such as [\"lid\", \"box\"]")
+            if clean.get("axis") is None:
+                raise BriefError(f"clearances[{idx}] needs axis, the direction in which the two parts go together (x, y, z or [dx, dy, dz])")
+            from .fits import parse_axis
+
+            try:
+                parse_axis(clean["axis"])
+            except ValueError as exc:
+                raise BriefError(f"clearances[{idx}].{exc}") from exc
         clean_clearances.append(clean)
     data["clearances"] = clean_clearances
 

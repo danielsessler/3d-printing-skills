@@ -61,6 +61,10 @@ Both functions return the paths they wrote, `warnings` about things drawn inside
 | `as_mesh(shape)` | Turns any shape into a trimesh mesh |
 | `hole(part, d, x, y, depth=None, z=None)` | Vertical hole: `z=None, depth=None` through all; `z=None, depth=D` blind from bottom; `z=Z, depth=None` through from Z upward; `z=Z, depth=D` blind from Z upward. Rejects non-positive sizes. |
 | `clearance_hole(part, nominal_mm, x, y, clearance_mm=0.2)` | Through-hole sized nominal + 2·clearance |
+| `screw_hole(part, "M3", x, y, use="clear", depth=None, z=None, head=None)` | Hole for a metric screw: `clear` lets it pass, `pilot` lets it cut into the plastic, `insert` takes a heat-set insert; `head="top"` or `"bottom"` sinks a socket head |
+| `nut_pocket(part, "M3", x, y, z=…)` | Six-sided pocket for a nut, from height `z` upward |
+| `traced("x.outline.json", gap=0.5)` | Outline traced from a photo as a shapely polygon, for `flat` |
+| `export_assembled({"box": a, "lid": b}, folder)` | One STL per part in its assembled position, for `3dps fit` |
 | `teardrop_hole(part, d, x, y, z=None, axis="y", length=None)` | Horizontal teardrop (45° roof on +Z) along X or Y; `x,y` locate the axis in plan, `z` its height |
 | `tray(inner_x, inner_y, inner_z, wall=2, floor=1.5, lip=0)` | Open-top box, outer bottom Z=0; a `lip>0` fuses into one watertight solid |
 | `tray_lid(inner_x, inner_y, wall=2, thickness=2, clearance=0.25, lip_height=3, tray_wall=2)` | Print-oriented slip lid; flip after printing to fit `tray()` |

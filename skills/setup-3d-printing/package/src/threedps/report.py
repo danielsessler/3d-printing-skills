@@ -274,7 +274,15 @@ def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
 
     if verbose:
         lines += [f"  note {f['id']}: {f['message']}" for f in report["findings"] if f["severity"] == "info"]
-    declared = [c.get("name") or "unnamed" for c in report["brief"].get("clearances") or [] if c.get("measured_mm") is None]
+    if report.get("assembly"):
+        from .fits import render_assembly
+
+        lines += render_assembly(report["assembly"], with_findings=False).splitlines()
+    notes = [x for x in report.get("learned") or [] if x["severity"] == "info"]
+    lines += [f"Learned from earlier prints: {x['message']}" for x in notes]
+    if report.get("learned_error"):
+        lines.append(f"Earlier prints were not used: {report['learned_error']}")
+    declared = [c.get("name") or "unnamed" for c in report["brief"].get("clearances") or [] if c.get("measured_mm") is None and c.get("model_mm") is None]
     if declared:
         lines.append(f"Fits use the gap declared in the brief, not one measured in the model: {', '.join(declared)}")
     attempt = report.get("slice_attempt") or {}

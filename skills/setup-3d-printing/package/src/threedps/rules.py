@@ -10,6 +10,7 @@ from typing import Any
 
 from .brief import calibration_for, normalize_material
 from .data import STRENGTHS, material_info, materials, recommend_material, service_temp_c, use_case_info, uv_severity
+from .hardware import fit_adjustment_mm
 
 TIER_FAIL = "FAIL"
 TIER_CAUTION = "CAUTION — TEST FIRST"
@@ -98,9 +99,10 @@ def _effective_material(brief: dict[str, Any]) -> tuple[str, bool]:
     return recommend_material(brief), True
 
 
-def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: list[dict[str, Any]]) -> bool:
+def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: list[dict[str, Any]], material_key: str | None = None) -> bool:
     """Validate declared clearances; return True if a test coupon is advised."""
     coupon = False
+    extra = fit_adjustment_mm(material_key)
     clearances = brief.get("clearances") or []
     cal_clear = (config_cal or {}).get("clearance_mm") or {}
     for idx, entry in enumerate(clearances):
@@ -115,11 +117,14 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
             continue
         name = entry.get("name") or f"fit {idx + 1}"
         kind = str(entry.get("kind") or "").lower()
-        designed, measured = entry.get("designed_mm"), entry.get("measured_mm")
+        # A gap measured in the model beats the declared one; verify adds it from the assembled parts.
+        modelled = entry.get("model_mm")
+        designed = entry.get("designed_mm") if modelled is None else modelled
+        measured = entry.get("measured_mm")
         # Older briefs only have measured_mm and used it for the modelled gap too.
         confirmed = designed is not None and measured is not None
         value = measured if measured is not None else designed
-        label = "measured" if measured is not None else "designed"
+        label = "measured" if measured is not None else "designed" if modelled is None else "modelled"
         if kind not in FIT_TOLERANCES_MM:
             _finding(
                 findings,
@@ -141,6 +146,9 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
             coupon = True
             continue
         low, high = FIT_TOLERANCES_MM[kind]
+        if kind not in {"press", "loose"}:
+            # Some plastics ooze or swell more than PLA, so they may have a wider gap.
+            high += extra
         # Coupon calibration maps modelled gaps to fits, so it does not apply to a caliper reading.
         calibrated = isinstance(cal_clear.get(kind), (int, float)) and not confirmed
         if calibrated:
@@ -171,7 +179,8 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
                 fid=f"FIT-{idx}-CAL",
                 severity="warning",
                 category="fits",
-                message=f"{name}: {label} per-side clearance {value:.2f} mm is inside the heuristic {kind} range ({low:.2f}–{high:.2f} mm), but this printer/material is not calibrated.",
+                message=f"{name}: {label} per-side clearance {value:.2f} mm is inside the heuristic {kind} range ({low:.2f}–{high:.2f} mm), but this printer/material is not calibrated."
+                + (f" {str(material_key).upper()} usually needs about {extra:g} mm more per side than PLA." if extra and value < low + extra - 1e-9 else ""),
                 fix="Print a test coupon and record the socket that fits with `3dps calibrate record --clearance-kind "
                 + kind
                 + " --clearance-mm <value> --material <material>`.",
@@ -308,6 +317,7 @@ def evaluate(
     config: dict[str, Any] | None = None,
     lint_result: dict[str, Any] | None = None,
     slice_result: dict[str, Any] | None = None,
+    extra_findings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate facts against the brief. Returns report dict (without file metadata)."""
     config = config or {}
@@ -797,7 +807,7 @@ def evaluate(
         )
 
     # 5. Fits
-    if _fit_findings(brief, calibration, findings):
+    if _fit_findings(brief, calibration, findings, material_key):
         coupon_recommended = True
     moving_fits = [c for c in brief.get("clearances") or [] if c.get("kind") in {"sliding", "rotating"}]
     if brief.get("moving_parts") and not moving_fits:
@@ -1177,7 +1187,8 @@ def evaluate(
                         fix="Reduce material/supports or raise the cost budget after confirming the trade-off.",
                     )
 
-    # 9. Verdict
+    # 9. Verdict, with what the assembled parts and earlier prints show
+    findings.extend(extra_findings or [])
     has_error = any(f["severity"] == "error" for f in findings)
     has_warning = any(f["severity"] == "warning" for f in findings)
     if has_error:

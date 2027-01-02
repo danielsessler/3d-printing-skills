@@ -28,7 +28,7 @@ Then ask the agent to run **setup-3d-printing** (or run it yourself). Run it aga
 python3 skills/setup-3d-printing/scripts/setup.py
 ```
 
-It creates `~/.local/share/3d-printing-skills/venv` (Python 3.12 via `uv`; `printlint` pinned to git tag v0.7.0, the other dependencies use bounded version ranges: build123d, trimesh, manifold3d, numpy, scipy, rtree, lxml), installs `3dps`, and reports detected slicers. `doctor` distinguishes engine health (`ok`) from `sliced_ready` (slicer installed + workshop configured); static verification works without a slicer. Then configure the workshop with the agent (or directly):
+It creates `~/.local/share/3d-printing-skills/venv` (Python 3.12 via `uv`; `printlint` pinned to git tag v0.7.0, the other dependencies use bounded version ranges: build123d, trimesh, manifold3d, numpy, scipy, rtree, lxml, opencv), installs `3dps`, and reports detected slicers. `doctor` distinguishes engine health (`ok`) from `sliced_ready` (slicer installed + workshop configured); static verification works without a slicer. Then configure the workshop with the agent (or directly):
 
 ```bash
 <venv>/bin/3dps setup detect --json
@@ -73,6 +73,21 @@ Small changes to existing dimensions need only one approval of a short change no
 3dps preview draft.stl --with bottle=bottle.stl --cut x=20 --front +y
 # Compare up to four models side by side
 3dps preview now.stl new.stl --label Now --label New
+
+# Do the parts really fit? One file per part, in the assembled position
+3dps fit box.stl lid.stl --brief brief.json --slide lid=z:20
+
+# Hole sizes for screws, nuts, inserts and bearings
+3dps hardware M3
+
+# Outline of a real object from a photo: sheet, tracing, test on paper
+3dps trace mat --paper a4
+3dps trace photo photo.jpg --name pliers --thickness 12
+3dps trace sheet pliers.outline.json --gap 0.5 --gap 1
+
+# Log how a print came out; later checks learn from it (local file)
+3dps log add part.stl --result success --solved warping --fix "8 mm brim" --fit lid=good
+3dps log show
 
 # Grams and time at light, normal and strong
 3dps strength part.stl --brief brief.json

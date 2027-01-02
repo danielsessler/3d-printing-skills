@@ -15,7 +15,7 @@ Verification itself does not edit a model. If the user asks for a redesign, a re
 Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
 
 ```bash
-<venv>/bin/3dps doctor --require 0.6.0
+<venv>/bin/3dps doctor --require 0.7.0
 ```
 
 If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
@@ -72,6 +72,25 @@ Never enable supports without the user's confirmation (`brief.supports_allowed =
 - Slicing is local only — never send a job to a printer.
 - `slice.backend_source` / `slice_attempt.backend_source` says why a backend was used: `explicit` (`--slicer`/brief), `config` (saved workshop config), or `auto-detected` (first detected: Bambu → Orca → Prusa). If the backend is not what the user expects, check `3dps setup detect`; switch with `3dps setup configure --backend <bambu-studio|orcaslicer|prusaslicer|auto>` or pass `--slicer` for one run. Linux AppImage/Flatpak OrcaSlicer installs are detected automatically (AppImage must be executable).
 
+### Do the parts fit together?
+
+Ask for, or export, **every part in its assembled position**, one file each; the file name is the part's name. Name the joint's two parts and the axis along which they go together in `clearances[]`, then:
+
+```bash
+<venv>/bin/3dps fit box.stl lid.stl --brief brief.json --slide lid=z:20     # quick, exit code 0/1/2
+<venv>/bin/3dps verify box_print.stl lid_print.stl --brief brief.json --assembled box.stl lid.stl --slide lid=z:20
+```
+
+```json
+{"name": "lid", "kind": "removable", "designed_mm": 0.25, "between": ["lid", "box"], "axis": "z"}
+```
+
+- The gap is measured on the sides of the joint; a lid that rests on its rim is not a zero gap. Opposite sides are averaged, so a part drawn off-centre still gives its clearance, and the tightest pair counts.
+- `ASM-…-GAP`: the model differs from the declared gap by more than 0.05 mm. `ASM-HIT`: two parts are in the same place. `ASM-MOVE`: a part hits something on its way. `ASM-…-FAR` and `ASM-…-PART`: nothing was measured, so fix the position or the name.
+- `--slide part=axis:mm` and `--turn part=axis:degrees@x,y,z` try a movement from the assembled position. Use them for everything that has to come off, go in or open.
+- Never decide what a joint is for: the same 0.15 mm is right for a snug lid and wrong for a hinge. List undeclared close parts to the user and ask.
+- Files that are not in assembled position cannot be measured. Say so instead of guessing.
+
 ### Strength is the user's choice
 
 The use case suggests walls and infill; the user may choose `light`, `normal` or `strong` instead (`strength` in the brief). To let them choose with real numbers, slice all three and show the table:
@@ -102,7 +121,8 @@ It writes no files. Offer it when the part is heavier or slower than the user ex
 - Bed areas the printer keeps clear, read from the configured machine preset (`BED-006`).
 - Enclosure for large ABS/ASA/PA parts and all PC (`MAT-009`): ask the user, then save it with `3dps setup preferences --enclosure yes|no`.
 - Walls: inward ray-cast wall thickness vs nozzle and use-case floor, sampled from largest faces first and weighted by face area; spots listed; failed measurement caps at CAUTION.
-- Fits (the tool never measures gaps in the model; when you have the source, check that it really uses `designed_mm`): declared clearances vs `press/snug/removable/sliding/rotating/loose` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
+- Fits: without `--assembled` the tool trusts the declared gap, so measure it whenever you have all parts (see below). Declared clearances vs `press/snug/removable/sliding/rotating/loose` ranges or user calibration; `designed_mm` is the modelled gap and needs calibration to pass without a warning; adding a caliper `measured_mm` confirms the printed gap. Moving parts without a sliding/rotating clearance warn (`MOVE-001`).
+- **Earlier prints** (`LEARN-…`): what the user's print log says about this material, nozzle and printer. A problem that is still open warns when this part asks as much of the printer; a solved one is a note with the fix. Gaps that fitted well count as calibrated.
 - Material/use case: material recommendation, UV/outdoor and hot/dishwasher service-temperature limits, wet/chemical notes, impact/brittleness for rough use, load-direction vs layer lines. Unknown load direction (`LOAD-002`), or `mechanical-load` with no load declared (`LOAD-003`), caps at CAUTION: ask the user, do not guess to clear it.
 - **printlint** cross-check (MIT v0.7.0): independent evidence; extra findings are included, duplicates collapsed; a printlint execution error is reported (`LINT-ERR`) and caps at CAUTION rather than looking clean.
 - **Material-saving pass**: heuristic grams (part + supports + purge + coupon) and time, plus **sliced measured** per-copy grams/time and whole-job totals (`per-copy × quantity + coupon`); budgets checked against the **same job scope** (`max_material_g`, `max_time_min`, `max_cost` with `material_cost_per_g` or config `defaults.price_per_g`). Unmeasured budgets or missing price are warnings (CAUTION), never silent passes. Savings tips never go below the use-case floors (e.g. no lowering infill below the preset floor). Present trade-offs, never silently weaken the part.
@@ -129,6 +149,19 @@ The coupon has a loose peg and seven sockets with known clearances: the user tri
 ```
 
 Coupon material counts toward the budget trade-off; mention it. When slicing is available and `coupon_requested` is true, the generated coupon is sliced (no supports) so its measured grams/time join the job totals; otherwise a heuristic estimate of the actual coupon geometry is used. User calibration overrides defaults for clearance/overhang and flow (applied to slicer flow ratio); `shrinkage_pct` is recorded for reference only. Values apply only to the material and nozzle they were recorded for (default: the workshop's).
+
+### Print log
+
+When the user says how a print came out, log it; every later check with the same material and nozzle uses it:
+
+```bash
+<venv>/bin/3dps log add part.stl --result fail --problem stringing
+<venv>/bin/3dps log add part.stl --result success --solved stringing --fix "dried the filament" --fit lid=good
+<venv>/bin/3dps log show --material petg     # what worked, success rate, latest prints
+<venv>/bin/3dps log remove 3                 # also forgets what was learned from it
+```
+
+Look there first when the user asks about a print problem. If a recorded fix matches, suggest that before anything else. Recommend one change at a time. A value from `calibrate record` goes before the log. The log is one file on this computer (`prints.json` in the data folder); tell the user so the first time.
 
 ## 5. Apply or offer improvements
 

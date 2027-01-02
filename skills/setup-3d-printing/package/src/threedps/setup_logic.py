@@ -309,7 +309,7 @@ def doctor(require: str | None = None) -> dict[str, Any]:
     py = pths.venv_python()
     checks.append({"name": "venv_python", "ok": py.exists(), "detail": str(py)})
     deps = {}
-    for dist in ("build123d", "trimesh", "manifold3d", "numpy", "scipy", "rtree", "lxml", "printlint", "3dps"):
+    for dist in ("build123d", "trimesh", "manifold3d", "numpy", "scipy", "rtree", "lxml", "opencv-python-headless", "printlint", "3dps"):
         try:
             deps[dist] = importlib.metadata.version(dist)
         except Exception:

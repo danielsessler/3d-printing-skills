@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, outcomes
 from .brief import apply_config_defaults, normalize_brief
 from .data import material_info, normalize_material_key, recommend_material, use_case_info
 from .hollow import suggest_hollow
@@ -127,6 +127,7 @@ def verify_model(
     slice_enabled: bool = True,
     slicer_backend: str | None = None,
     timeout: int = 180,
+    assembly: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the full verification pipeline and write one report.json (+ optional pictures)."""
     from . import paths as pths
@@ -138,6 +139,9 @@ def verify_model(
     else:
         prepared = normalize_brief(brief)
     effective_brief = apply_config_defaults(prepared, config)
+    for joint in (assembly or {}).get("joints", []):
+        if joint["measured"]:
+            effective_brief["clearances"][joint["index"]]["model_mm"] = joint["measured"]["gap_mm"]
     ctx = resolve_context(effective_brief)
     preset = ctx["preset"]
     material_key = ctx["material_key"]
@@ -172,6 +176,20 @@ def verify_model(
     split = suggest_split(mesh, overhang_limit_deg=overhang_limit, bed_mm=metrics["bed_mm"])
     split_pieces = split.pop("meshes") if split else None
     metrics["split_suggestion"] = split
+
+    learned: list[dict[str, Any]] = []
+    learned_error = None
+    try:
+        records = outcomes.load_records()
+    except ValueError as exc:
+        records, learned_error = [], str(exc)
+    now = outcomes.conditions(effective_brief, metrics, material_key, print_settings(effective_brief, preset))
+    if records:
+        gaps = outcomes.learned_clearances(records, now)
+        # A value the user calibrated on purpose goes first.
+        known = dict(calibration.get("clearance_mm") or {})
+        calibration = effective_brief["calibration_overrides"] = {**calibration, "clearance_mm": {**gaps, **known}}
+        learned = outcomes.lessons(records, now, [c for c in effective_brief["clearances"] if c.get("kind") not in known])
 
     previous = load_previous(out, file_path)
 
@@ -279,6 +297,7 @@ def verify_model(
         config=config,
         lint_result=lint_result,
         slice_result=slice_result,
+        extra_findings=[*(assembly or {}).get("findings", []), *outcomes.as_findings(learned)],
     )
 
     estimated = evaluation["material_report"]["estimated"]
@@ -324,6 +343,9 @@ def verify_model(
         "findings": evaluation["findings"],
         "counts": evaluation["counts"],
         "coupon": evaluation["coupon"],
+        "assembly": assembly,
+        "learned": learned,
+        "learned_error": learned_error,
         "preview": str(preview_path) if preview_path else None,
         "report_path": str(out / REPORT_NAME),
     }

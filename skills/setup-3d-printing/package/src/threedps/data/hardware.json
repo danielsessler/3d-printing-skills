@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "disclaimer": "All sizes in mm. Nominal hardware sizes follow ISO 273, ISO 4762, ISO 4032 and common bearing series. Hole sizes for printed parts are starting points for a 0.4 mm nozzle and a vertical hole, condensed from vendor guides and community tests. Measure the real hardware and print a test ring when the fit matters.",
+  "sources": "Printed hole sizes adapted from the tolerance tables of pre-3d-print-check (MIT, Copyright (c) 2026 José Ignacio Correa).",
+  "screws": {
+    "M2": {"clear": 2.4, "head_d": 3.8, "head_h": 2.0, "counterbore": 4.4, "pilot": 1.8, "nut_af": 4.0, "nut_h": 1.6, "insert_hole": 3.2, "insert_length": 3.0, "confidence": "medium"},
+    "M2.5": {"clear": 2.9, "head_d": 4.5, "head_h": 2.5, "counterbore": 5.4, "pilot": 2.3, "nut_af": 5.0, "nut_h": 2.0, "insert_hole": null, "insert_length": null, "confidence": "medium"},
+    "M3": {"clear": 3.4, "head_d": 5.5, "head_h": 3.0, "counterbore": 6.5, "pilot": 2.7, "nut_af": 5.5, "nut_h": 2.4, "insert_hole": 4.0, "insert_length": 5.7, "confidence": "medium"},
+    "M4": {"clear": 4.5, "head_d": 7.0, "head_h": 4.0, "counterbore": 8.2, "pilot": 3.5, "nut_af": 7.0, "nut_h": 3.2, "insert_hole": 5.7, "insert_length": 8.1, "confidence": "medium"},
+    "M5": {"clear": 5.5, "head_d": 8.5, "head_h": 5.0, "counterbore": 10.0, "pilot": 4.5, "nut_af": 8.0, "nut_h": 4.7, "insert_hole": 6.5, "insert_length": 9.5, "confidence": "low"},
+    "M6": {"clear": 6.6, "head_d": 10.0, "head_h": 6.0, "counterbore": 11.5, "pilot": 5.4, "nut_af": 10.0, "nut_h": 5.2, "insert_hole": null, "insert_length": null, "confidence": "low"}
+  },
+  "bearings": {
+    "623": {"bore": 3, "outer": 10, "width": 4},
+    "624": {"bore": 4, "outer": 13, "width": 5},
+    "625": {"bore": 5, "outer": 16, "width": 5},
+    "608": {"bore": 8, "outer": 22, "width": 7},
+    "688": {"bore": 8, "outer": 16, "width": 5},
+    "6000": {"bore": 10, "outer": 26, "width": 8},
+    "6001": {"bore": 12, "outer": 28, "width": 8}
+  },
+  "allowances_mm": {
+    "nut_across_flats": 0.25,
+    "nut_depth": 0.3,
+    "insert_depth": 1.0,
+    "bearing_press": 0.2,
+    "bearing_removable": 0.4,
+    "magnet": 0.2,
+    "magnet_depth": 0.1,
+    "pilot_horizontal": 0.2,
+    "small_hole_under_2": 0.4,
+    "small_hole_under_3": 0.2
+  },
+  "fit_adjustment_mm": {"petg": 0.05, "tpu": 0.1}
+}
