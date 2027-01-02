@@ -721,7 +721,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=_cmd_setup)
     q = setup_sub.add_parser("configure", help="Select real slicer presets and save workshop config.")
     q.add_argument("--backend", help="bambu-studio | orcaslicer | prusaslicer")
-    q.add_argument("--printer", help="Printer model name, e.g. 'Bambu Lab P1S'")
+    q.add_argument("--printer", help="Printer model name as shown in the slicer")
     q.add_argument("--nozzle", type=float, default=0.4)
     q.add_argument("--layer-height", type=float, default=0.2)
     q.add_argument("--material", default="pla")

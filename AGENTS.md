@@ -1,7 +1,7 @@
 # Agent notes for working in this repo
 
 - Python engine lives in `skills/setup-3d-printing/package/src/threedps/` (import name `threedps`, console command `3dps`; package name cannot start with a digit in Python).
-- Skills are portable `SKILL.md` folders under `skills/`. Keep them generic: never hardcode a printer, slicer install path, or user's hardware. Hardware/slicer presets come from `setup-3d-printing` detection and user config (`~/.config/3d-printing-skills/config.json`).
+- Skills are portable `SKILL.md` folders under `skills/`. Keep them generic: never hardcode a printer, slicer install path, or user's hardware. Nothing from a user's machine or projects goes into skills, code, evals or examples: no names, paths, presets, plates, filaments, part sizes or products. Lessons from real use are written as general rules with neutral examples. Hardware/slicer presets come from `setup-3d-printing` detection and user config (`~/.config/3d-printing-skills/config.json`).
 - Data tables: `skills/setup-3d-printing/package/src/threedps/data/{materials,use_cases}.json`. Keep values conservative, labelled as heuristics, and cite confidence where relevant.
 - User-level state paths use env overrides `THREEDPS_CONFIG_DIR`, `THREEDPS_DATA_DIR`, `THREEDPS_VENV` (must start with a letter for shells). Tests isolate them via `tests/conftest.py`.
 - Run tests: `.venv/bin/pytest` (dev venv). First setup: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e skills/setup-3d-printing/package pytest pyyaml`.

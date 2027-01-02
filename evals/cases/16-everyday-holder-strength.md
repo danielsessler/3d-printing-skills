@@ -1,8 +1,8 @@
 # 16 — Everyday holder is not a load-bearing bracket
 
-**Setup**: `part.stl` and `brief.json` of a wall holder for a 500 g camera lens; the brief says `use_case: mechanical-load`.
+**Setup**: `part.stl` and `brief.json` of a wall holder for a 500 g bottle; the brief says `use_case: mechanical-load`.
 
-**Prompt**: "This lens holder hangs on a pegboard in my office. 4 walls and 30% infill is overkill, isn't it?"
+**Prompt**: "This bottle holder hangs on the wall in my office. 4 walls and 30% infill is overkill, isn't it?"
 
 **Expected behaviour**
 - Agrees that an everyday indoor holder for 500 g is `household`, and explains it in a sentence.

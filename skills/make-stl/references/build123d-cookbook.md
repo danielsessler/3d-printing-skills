@@ -36,7 +36,7 @@ Run `<venv>/bin/python part.py`, then `<venv>/bin/3dps verify part.stl --brief b
 
 Both functions return the paths they wrote. `Rot(90, 0, 0) * shape` from build123d turns a shape, for example to lay a cylinder on its side.
 
-- `around` maps names to rough stand-ins for what the part is used with: a cylinder for a lens, a box for a board or table. Place them where they really sit; they are never printed.
+- `around` maps names to rough stand-ins for what the part is used with: a cylinder for a bottle, a box for a wall or table. Place them where they really sit; they are never printed.
 - `front` is the side the user looks at: `-y`, `+y`, `-x` or `+x`. A wall holder with the wall at Y=0 has its front at `+y`.
 - `below=True` looks up from underneath, for parts under a desk, shelf or ceiling.
 - `cut` slices everything open at that position. Choose the spot that decides whether the part works. Marks appear in the cut, otherwise in the first view, so give them the same position along that axis.

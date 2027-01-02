@@ -34,7 +34,7 @@ If a small change turns out to need anything from a higher row, stop and use tha
 
 - Ask about every guess that changes the **shape, fit or strength**: sizes you could not look up, which side faces the user, left or right, how the part is held, what it has to carry. List all other guesses in one short line.
 - Ask at most 3 questions at a time, each with a recommended default, besides "which one?" or "OK to build?". Use your question tool when you have one. If a question stays unanswered, go on with the default and keep it marked as a guess.
-- Ask **about what is in the picture**, never just "approve?". Good questions: "Is the grip on the correct side?", "Is this height right, or is half enough?", "Can you still reach it with gloves?"
+- Ask **about what is in the picture**, never just "approve?". Good questions: "Is the opening on the correct side?", "Is this height right, or is half enough?", "Can you still reach it with gloves?"
 - If the user says "just assume", go ahead, mark those sizes as guesses in the picture.
 - Say which size to measure first: the one that decides whether the part works.
 
@@ -64,7 +64,7 @@ If exact sizes are missing, ask for a photo taken straight on with a ruler besid
 What the brief needs by the time you build (fields of `brief.json`):
 - **What is it for?** → `use_case`: `decorative`, `household`, `dirty-workshop` (rough, grimy, knocked-about workshop use → must be sturdy), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. Aliases like `dirty`, `rough`, `toy`, `flex` are accepted.
 - **Where/how long does it live?** → `environment` (`indoor`, `outdoor`, `wet`, `chemical`, `dishwasher`, `hot`) and `max_service_temp_c` if known.
-- **How strong?** → Choose the use case by what the part really carries. An everyday indoor holder, hook or organizer is `household`, **also when it hangs on a wall and holds a camera or lens**. Keep `mechanical-load` for brackets, clamps, levers and parts that carry several kilograms or work against force. Parts that do the same job get the same use case. `strength` (`light`, `normal`, `strong`) is the user's own choice and replaces the walls and infill of the use case; leave it `null` until they choose (see Verify).
+- **How strong?** → Choose the use case by what the part really carries. An everyday indoor holder, hook or organizer is `household`, **also when it hangs on a wall and holds something light, up to about a kilogram**. Keep `mechanical-load` for brackets, clamps, levers and parts that carry several kilograms or work against force. Parts that do the same job get the same use case. `strength` (`light`, `normal`, `strong`) is the user's own choice and replaces the walls and infill of the use case; leave it `null` until they choose (see Verify).
 - **What forces/abuse?** → `load` (`none`, `light`, `static`, `dynamic`, `impact`) and `load_direction` (`xy`, `z`, `unknown`, relative to the print layers, not to how the part is used); mention dirty/rough use. `mechanical-load` parts stay at CAUTION until load and direction are declared.
 - **Dimensions, fits, assembly?** → exact sizes, `size_mm` (approved outer size `[x, y, z]`, in any order; verify fails on a mismatch, which catches wrong units; leave it out when one brief covers several pieces), `clearances` (e.g. `[{"name":"lid","kind":"snug","designed_mm":0.15}]`: `designed_mm` is the per-side gap in the model, `measured_mm` only a caliper reading of a printed part), `moving_parts` (each needs a `sliding` or `rotating` clearance), `bodies` (if print-in-place/multi-body is intended), `quantity`.
 - **Printer/nozzle/material?** → `printer`, `nozzle_mm`, `layer_height_mm`, `material`. If it is omitted, the workshop default is used when it suits the use case and environment; otherwise verify checks with the recommended material and warns (`MAT-008`), so tell the user and set `material` once they decide. Use `3dps presets --json` for the material/use-case table; if the user has no preference, recommend from the use-case preset.
@@ -91,17 +91,17 @@ from build123d import Rot
 from threedps.draft import Idea, draw_ideas
 from threedps.helpers import *
 
-board = at(box(150, 5, 150), -75, -5, -20)        # the wall ends at Y=0, the user looks from +Y
-lens = cylinder(79, 100)                          # stand-ins only need the right size
-cup = at(tube(90, 85, 45) + cylinder(90, 3), 0, 48, 0) + at(box(56, 6, 60), -28, 0, 0)
-plate = at(box(70, 4, 60), -35, 0, 0) + at(box(70, 92, 40), -35, 0, 0)
-cradle = plate - at(Rot(0, 90, 0) * cylinder(84, 200), -100, 50, 45)    # Rot turns a shape
+wall = at(box(160, 5, 220), -80, -5, -30)         # its surface is at Y=0, the user looks from +Y
+bottle = cylinder(65, 200)                        # stand-ins only need the right size
+cup = at(tube(76, 70, 50) + cylinder(76, 3), 0, 40, 0) + at(box(50, 5, 70), -25, 0, 0)
+block = at(box(80, 5, 70), -40, 0, 0) + at(box(80, 76, 36), -40, 0, 0)
+cradle = block - at(Rot(0, 90, 0) * cylinder(70, 200), -100, 40, 42)    # Rot turns a shape
 
 print(draw_ideas("print-jobs/<slug>/draft/3dps-output", [
-    Idea("Upright cup", cup, "Easy to grab. Sticks out the most.", {"lens": at(lens, 0, 48, 3), "board": board}),
-    Idea("Lying cradle", cradle, "Shows the whole lens. It can roll out.",
-         {"lens": at(Rot(0, 90, 0) * lens, -50, 50, 45), "board": board}),
-], title="Lens holder: which direction?", front="+y"))
+    Idea("Upright cup", cup, "Easy to grab. Needs room above.", {"bottle": at(bottle, 0, 40, 3), "wall": wall}),
+    Idea("Lying cradle", cradle, "Fits low shelves. The bottle can roll out.",
+         {"bottle": at(Rot(0, 90, 0) * bottle, -100, 40, 42), "wall": wall}),
+], title="Bottle holder: which direction?", front="+y"))
 ```
 
 It writes `ideas.jpg`. `front` is the side the user looks at. Ask the user to pick one, mix several, or reject them all. If they reject them, ask what bothers them and draw new ones.
@@ -129,23 +129,23 @@ Draw the picked idea with its real sizes, **in the position it is used**, then s
 from threedps.draft import Mark, draw_draft
 from threedps.helpers import *
 
-board, lens = at(box(150, 5, 150), -75, -5, -20), at(cylinder(79, 100), 0, 48, 3)
-part = at(tube(90, 85, 45) + cylinder(90, 3), 0, 48, 0) + at(box(56, 6, 60), -28, 0, 0)
+wall, bottle = at(box(160, 5, 220), -80, -5, -30), at(cylinder(65, 200), 0, 40, 3)
+part = at(tube(76, 70, 50) + cylinder(76, 3), 0, 40, 0) + at(box(50, 5, 70), -25, 0, 0)
 
 print(draw_draft(
     "print-jobs/<slug>/draft/3dps-output", part,
-    title="Lens holder", front="+y",
-    around={"lens": lens, "board": board},
+    title="Bottle holder", front="+y",
+    around={"bottle": bottle, "wall": wall},
     cut=("x", 0),                                 # through the spot that decides whether it works
     marks=[
-        Mark((0, 8.5, 30), (0, 87.5, 30), "lens", guess=True),
-        Mark((0, 97, 0), (0, 97, 45), "cup height"),
-        Mark((-60, 0, 0), (-60, 93, 0), "out from the wall", in_use=True),
+        Mark((0, 7.5, 30), (0, 72.5, 30), "bottle", guess=True),
+        Mark((0, 84, 0), (0, 84, 50), "cup height"),
+        Mark((-60, 0, 0), (-60, 78, 0), "out from the wall", in_use=True),
     ],
 ))
 ```
 
-- It writes `draft.jpg` (in use, cut open, four sides) and `draft.html`, a 3D view to turn, take apart and cut open, which needs no internet. Show both. For existing model files use `<venv>/bin/3dps preview draft.stl --with lens=lens.stl --cut x=20 --front +y`; with two to four files it compares them side by side, for example now and new.
+- It writes `draft.jpg` (in use, cut open, four sides) and `draft.html`, a 3D view to turn, take apart and cut open, which needs no internet. Show both. For existing model files use `<venv>/bin/3dps preview draft.stl --with bottle=bottle.stl --cut x=20 --front +y`; with two to four files it compares them side by side, for example now and new.
 - **Cut through the critical spot**: the hook in its slot, the clip on its rail, the screw in its hole. Check there that the part goes in, holds and comes out again.
 - **Mark the sizes that matter**, above all the one the user worried about. Set `in_use=True` when it reaches beyond the part, such as how far everything hangs down. Set `guess=True` on every size of the **user's things or surroundings** that you assumed; these appear in red. Your own design choices are not guesses.
 - Include everything that shapes the part: real proportions, number of hooks or screws, direction, height. Leave out fine details, cut-outs and checks. Do not verify, slice, or report a verdict, grams or print time; it stays labelled **DRAFT — NOT VERIFIED**.

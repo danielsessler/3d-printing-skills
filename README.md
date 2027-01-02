@@ -33,7 +33,7 @@ It creates `~/.local/share/3d-printing-skills/venv` (Python 3.12 via `uv`; `prin
 ```bash
 <venv>/bin/3dps setup detect --json
 <venv>/bin/3dps setup presets --backend <backend> --kind machine --match "<printer>"
-<venv>/bin/3dps setup configure --backend <backend> --printer "<printer model>" --nozzle 0.4 --material pla --bed-type "Textured PEI Plate"
+<venv>/bin/3dps setup configure --backend <backend> --printer "<printer model>" --nozzle 0.4 --material pla --bed-type "<build plate>"
 ```
 
 Setup also asks how improvements should be applied: `ask` lets you pick each change, `auto` lets the agent apply safe geometry fixes. Change it any time with `3dps setup preferences --improvements ask|auto`. Use `--enclosure yes|no` to record whether the printer is enclosed.
@@ -70,7 +70,7 @@ Small changes to existing dimensions need only one approval of a short change no
 3dps verify part_a.stl part_b.stl --brief brief.json
 
 # Picture and 3D view of a rough draft, without any check
-3dps preview draft.stl --with lens=lens.stl --cut x=20 --front +y
+3dps preview draft.stl --with bottle=bottle.stl --cut x=20 --front +y
 # Compare up to four models side by side
 3dps preview now.stl new.stl --label Now --label New
 

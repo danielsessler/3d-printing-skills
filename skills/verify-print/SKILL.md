@@ -29,7 +29,7 @@ If `doctor` rejects `--require` or reports `engine_version` as too old, the engi
 If a `brief.json` beside the model or in `<file-dir>/3dps-output/<stem>/` exists, **verify that it is the current brief for this part** before reusing it (the CLI discovers and uses it automatically when `--brief` is omitted; it never overwrites an existing saved brief). If flags like `--use-case/--material/--printer` override a saved brief, report the effective values; the saved file is left untouched. Otherwise create a brief with defaults and explicit assumptions, asking the user **at most 3 blocking questions** (with recommended answers):
 
 - Use case: `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy rules), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. (Aliases accepted.)
-  An everyday indoor holder, hook or organizer is `household`, also when it hangs on a wall and holds a camera or lens. `mechanical-load` is for parts that carry several kilograms or work against force.
+  An everyday indoor holder, hook or organizer is `household`, also when it hangs on a wall and holds something light, up to about a kilogram. `mechanical-load` is for parts that carry several kilograms or work against force.
 - Environment / max temperature; load type and direction (`xy`/`z`).
 - Printer/nozzle/material (if omitted: the workshop default when it suits the part, otherwise the recommendation plus a `MAT-008` warning to resolve with the user), supports allowed? (default **no**), dimensions/fits/moving parts, quantity, material/time budget, safety category.
 

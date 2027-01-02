@@ -68,14 +68,14 @@ Then write the config:
   --backend <backend> \
   --printer "<printer model>" \
   --nozzle 0.4 --layer-height 0.2 --material pla \
-  [--bed-type "Textured PEI Plate"]
+  [--bed-type "<build plate name in the slicer>"]
 ```
 
 Optional explicit overrides if auto-selection is wrong: `--machine-preset`, `--process-preset`, `--filament-preset`. The command:
 - resolves real profile files (including `inherits`/`include` chains) from the slicer's preset tree, keeping vendor variants separate,
 - **validates** the machine/process/filament triple (printer model match, nozzle, `compatible_printers`, filament `filament_type` — e.g. support materials are rejected); an unknown printer or incompatible preset is an error, never silently substituted,
 - derives bed size from the machine preset,
-- sets the build-plate type for Bambu Studio/OrcaSlicer (default `Textured PEI Plate`, override with `--bed-type`; needed so PETG/ABS/ASA etc. slice on printers like P1S),
+- sets the build-plate type for Bambu Studio/OrcaSlicer (**ask which plate the user prints on** and pass it as `--bed-type`; without an answer it falls back to `Textured PEI Plate`, because some plates are refused for PETG, ABS or ASA),
 - maps compatible filament presets for every supported material (canonical names; aliases like `nylon` accepted),
 - saves to `~/.config/3d-printing-skills/config.json`.
 
