@@ -445,6 +445,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     verdict = combined["verdict"] if combined else reports[0]["verdict"]
     if verdict.startswith("FAIL"):
         return 2
+    if verdict.startswith("NEEDS SUPPORTS"):
+        return 3
     if verdict.startswith("CAUTION"):
         return 1
     return 0

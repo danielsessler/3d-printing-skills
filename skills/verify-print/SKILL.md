@@ -15,7 +15,7 @@ Verification itself does not edit a model. If the user asks for a redesign, a re
 Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
 
 ```bash
-<venv>/bin/3dps doctor --require 0.7.0
+<venv>/bin/3dps doctor --require 0.8.0
 ```
 
 If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
@@ -31,7 +31,7 @@ If a `brief.json` beside the model or in `<file-dir>/3dps-output/<stem>/` exists
 - Use case: `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy rules), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. (Aliases accepted.)
   An everyday indoor holder, hook or organizer is `household`, also when it hangs on a wall and holds something light, up to about a kilogram. `mechanical-load` is for parts that carry several kilograms or work against force.
 - Environment / max temperature; load type and direction (`xy`/`z`).
-- Printer/nozzle/material (if omitted: the workshop default when it suits the part, otherwise the recommendation plus a `MAT-008` warning to resolve with the user), supports allowed? (default **no**), dimensions/fits/moving parts, quantity, material/time budget, safety category.
+- Printer/nozzle/material (if omitted: the workshop default when it suits the part, otherwise the recommendation plus a `MAT-008` warning to resolve with the user), supports allowed? (`null` until the user decides; avoid them), dimensions/fits/moving parts, quantity, material/time budget, safety category.
 
 Don't assume a joint's purpose or a material's fitness silently. Unknown or misspelled brief fields are rejected with a suggestion, because a dropped field could hide a safety gate or budget; fix the name, never delete the field to get past it. Strings like `"false"` are parsed as booleans; invalid types/NaN/empty non-object briefs are rejected with exit 2 before creating job artifacts. See `3dps presets --json` for the exact use-case and material tables.
 
@@ -50,15 +50,17 @@ Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`)
 - Re-running verify removes stale generated slice artifacts first, also when the new run does not slice, and slices in a fresh staging directory, so an old G-code file can never satisfy a new run.
 - **Units**: STL, OBJ and PLY files carry none. The summary states the size it assumed; compare it with what the user expects and ask when it is not obvious. `SIZE-002` (under 10 mm) always needs that confirmation. Record the answer in `brief.size_mm`; never rescale on your own.
 - **No printer known** → the slice is skipped with "No printer is set". Ask which printer to use; do not pick one.
-- **Exit codes**: `0` READY/PASS, `1` CAUTION, `2` FAIL (or unreadable input). Use them for gating. **Read the summary even when the exit code is 1 or 2**; open `report.json` only for detail such as problem coordinates; a traceback-free exit 2 from bad input/brief creates no report.
+- **Exit codes**: `0` READY/PASS, `1` CAUTION, `2` FAIL (or unreadable input), `3` NEEDS SUPPORTS. Use them for gating. **Read the summary even when the exit code is not 0**; open `report.json` only for detail such as problem coordinates; a traceback-free exit 2 from bad input/brief creates no report.
 - `--json` prints the full report object (brief, verdict, findings, metrics, lint, slice, material report, coupon, calibration). `slice` includes `profiles_used`, `effective_settings` read back from G-code, requested settings, bed type and whole-job totals.
 - Less common input formats (STEP, 3MF with units, OBJ with UV seams, PLY) are normalized to mm and sliced/linted from the exact measured geometry; inch 3MF is converted (not read as mm).
 
 ### When supports are needed
 
 Supports are **avoided by default**. If non-bridge overhangs exceed the limit:
-- supports not allowed → **FAIL** with redesign/orientation fix hints; offer to redesign or ask the user whether supports are acceptable. If the user already explicitly refused supports for this part, do not immediately push again — present redesign options first.
-- supports allowed → the slice enables supports (with the support threshold set from the overhang limit) and reports their material/time cost. **`SUP-001` is still a warning after a supported slice**, so a supported print stays `CAUTION — TEST FIRST` (not READY) until supports are removed or another acceptable path is agreed. State that explicitly.
+- **Not decided** (`supports_allowed: null`, the default) → **NEEDS SUPPORTS**, not sliced. The part is not broken, but it is not finished either. Show where it overhangs, offer a redesign, another orientation or a split first, then supports with their estimated grams, and ask. Record the answer.
+- **Refused** (`false`, only when the user said so) → **FAIL**. Do not push supports again; present redesign options.
+- **Approved** (`true`) → the slice enables supports (with the support threshold set from the overhang limit) and counts their material and time. Until it is sliced, `SUP-001` keeps the verdict at CAUTION. After a clean slice it is a note, and the part can be **READY**; tell the user what the supports cost and where they leave marks. With `cosmetic_priority: high`, `COS-001` still warns.
+- Bodies that do not touch the bed (`MESH-003`) fail in every case: that is usually a modelling mistake.
 - True bridges (every part of the ceiling lies between two supporting walls; a cap around a post does not) are classified separately from cantilevers; short bridges within the guideline are reported without failing; bridges longer than the threshold warn (`SUP-003`). Cantilevered ceilings still require support.
 Never enable supports without the user's confirmation (`brief.supports_allowed = true`).
 
@@ -105,8 +107,9 @@ It writes no files. Offer it when the part is heavier or slower than the user ex
 
 | Verdict | Meaning |
 | --- | --- |
-| **FAIL** | Something blocks a successful print/use: broken mesh/non-volume, too big, floating bodies, body-count mismatch, supports required but not allowed, walls below floor (below nozzle on >1% of wall area/samples, or below use-case floor on >2%), fit too tight, slicing failed, budget exceeded (sliced). Fix first. |
-| **CAUTION — TEST FIRST** | Printable but uncertain or suboptimal: supports allowed/costed (**including `SUP-001` after a supported slice**), long bridges, marginal walls, material not ideal for use case, declared fits inside heuristic range but uncalibrated, slicer warnings, heuristic/unverified budget overrun, slicer not reporting grams/time, thin-wall check failed, printlint error, or **any safety gate**. Print a test coupon / verify physically. |
+| **FAIL** | Something blocks a successful print/use: broken mesh/non-volume, too big, floating bodies, body-count mismatch, supports required but refused by the user, walls below floor (below nozzle on >1% of wall area/samples, or below use-case floor on >2%), fit too tight, slicing failed, budget exceeded (sliced). Fix first. |
+| **NEEDS SUPPORTS** | Nothing is broken, but the part needs supports and the user has not decided about them. Not a pass: resolve it with a redesign, another orientation, a split or the user's consent. |
+| **CAUTION — TEST FIRST** | Printable but uncertain or suboptimal: supports approved but not sliced yet, long bridges, marginal walls, material not ideal for use case, declared fits inside heuristic range but uncalibrated, slicer warnings, heuristic/unverified budget overrun, slicer not reporting grams/time, thin-wall check failed, printlint error, or **any safety gate**. Print a test coupon / verify physically. |
 | **PASS (static)** | All static checks passed, no slicing done (no slicer/`--no-slice`, or slice unavailable due to config/preset mismatch). Never call this "will print" — fit/strength/time remain unverified. |
 | **READY (sliced)** | Static checks passed + headless slice succeeded with validated real presets + G-code readback confirms requested supports/settings + measured grams/time reported + no warnings + whole-job totals within budget + no safety gate. Still not a guarantee of physical strength/fit. |
 

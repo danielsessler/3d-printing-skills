@@ -211,7 +211,9 @@ def verify_model(
     tool_path = temp_stl or file_path
 
     overhang_area = float((metrics.get("overhang") or {}).get("area_mm2") or 0.0)
-    supports_enabled = bool(effective_brief.get("supports_allowed")) and overhang_area > 1.0
+    needs_supports = overhang_area > 1.0
+    supports_enabled = bool(effective_brief.get("supports_allowed")) and needs_supports
+    undecided = needs_supports and effective_brief.get("supports_allowed") is None
 
     try:
         lint_result = run_printlint(
@@ -221,12 +223,15 @@ def verify_model(
             nozzle_mm=nozzle,
             layer_height_mm=layer_height,
             bed_mm=bed,
-            supports=supports_enabled,
+            supports=supports_enabled or undecided,
         )
 
         slice_result: dict[str, Any] | None = None
         slice_attempt: dict[str, Any] | None = None
-        if slice_enabled:
+        if slice_enabled and undecided:
+            # Without supports the print file would fail, and supports need the user's consent.
+            slice_attempt = {"available": False, "error": "the part needs supports and the user has not decided about them yet"}
+        elif slice_enabled:
             options = slice_options(effective_brief, config, supports=supports_enabled)
             backend = slicer_backend or effective_brief.get("slicer") or "auto"
             raw_slice = slice_model(

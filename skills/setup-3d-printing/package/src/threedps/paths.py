@@ -116,7 +116,6 @@ def default_config() -> dict[str, Any]:
         },
         "defaults": {
             "layer_height_mm": 0.2,
-            "supports_allowed": False,
             "efficiency_priority": "balanced",
             "material": None,
             "price_per_g": None,
@@ -126,7 +125,7 @@ def default_config() -> dict[str, Any]:
 
 
 _TEXT_FIELDS = {"name", "backend", "path", "version", "bed_type", "material", "improvement_mode"}
-_FLAG_FIELDS = {"enclosed", "calibrated", "supports_allowed"}
+_FLAG_FIELDS = {"enclosed", "calibrated"}
 _NUMBER_FIELDS = {"nozzle_mm", "layer_height_mm", "price_per_g", "shrinkage_pct", "max_overhang_deg", "flow_multiplier"}
 
 

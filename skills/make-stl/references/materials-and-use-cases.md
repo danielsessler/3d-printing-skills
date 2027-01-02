@@ -15,7 +15,7 @@ The source of truth is `3dps presets --json` (data in the `3dps` package: `mater
 | `food-contact` | food, kitchen | PETG, PLA, TPU | 1.2 mm | 3/3 | 20% | avoid | balanced | medium | **yes** |
 | `child-toy` | toy, kids | PETG, TPU | 1.6 mm | 3/3 | 20% | avoid | strength | high | **yes** |
 
-`supports_policy`: `avoid` = supports not allowed by default (redesign); `conditional` = supports only if geometry demands and the user confirms. Supports enabled in a brief still produce a `SUP-001` warning after slicing, so supported prints stay `CAUTION — TEST FIRST` unless supports are removed. `safety_gate` = verdict capped at CAUTION and never certified.
+`supports_policy`: `avoid` = supports not allowed by default (redesign); `conditional` = supports only if geometry demands and the user confirms. While the user has not decided, a part that needs supports gets `NEEDS SUPPORTS`; approved supports warn (`SUP-001`) until a clean slice contains them. `safety_gate` = verdict capped at CAUTION and never certified.
 
 **"Dirty"** means rough, abusive or grimy use (workshop jigs, garage/outdoor fixtures, repeatedly knocked/handled parts): sturdiness wins over material shaving — impact-tolerant material, ≥1.6 mm walls / 3–4 perimeters, ≥25% infill, load/impact along layers, avoid thin protrusions, chamfer edges. If the part must also be cleaned/washed, add that to `brief.assumptions`; material choice may need to change (e.g. dishwasher heat limits).
 

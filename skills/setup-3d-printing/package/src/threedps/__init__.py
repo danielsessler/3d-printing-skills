@@ -1,3 +1,3 @@
 """Shared engine for the 3d-printing-skills agent skills."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"

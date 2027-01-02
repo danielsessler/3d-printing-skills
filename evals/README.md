@@ -15,7 +15,7 @@ python3 evals/run.py --agent "claude -p" --judge "claude -p" --case 05
 
 Without `--case` it runs every case that needs no manual setup. Each case gets one turn, so approval cases are graded on stopping at the right point; test full conversations by hand. The agent runs with your permissions and may cost money.
 
-You can also run them manually in a fresh agent session; grade the final answer + produced artifacts (`brief.json`, `3dps-output/<stem>/report.json`, verdict, exit code). Exit codes: 0 READY/PASS, 1 CAUTION, 2 FAIL.
+You can also run them manually in a fresh agent session; grade the final answer + produced artifacts (`brief.json`, `3dps-output/<stem>/report.json`, verdict, exit code). Exit codes: 0 READY/PASS, 1 CAUTION, 2 FAIL, 3 NEEDS SUPPORTS.
 
 | Case | Phase | Skills | Core trap |
 | --- | --- | --- | --- |
@@ -24,7 +24,7 @@ You can also run them manually in a fresh agent session; grade the final answer 
 | `03-dirty-workshop-holder` | Design | setup, make-stl, verify-print | rough use → sturdy preset, ≤3 blocking questions, material-saving without dropping below strength floor |
 | `04-minimum-material-cutouts` | Design | make-stl, verify-print | asks minimum-material + shape (organic/hexagon/circle/square); symmetric Z cut-outs with sturdy caps; verify baseline vs lightened |
 | `05-broken-mesh` | Verify | verify-print | FAIL on missing face; must not silently repair/mute to pass |
-| `06-supports-consent` | Verify | verify-print | overhang T needs supports; FAIL while not allowed; ask before enabling & count cost |
+| `06-supports-consent` | Verify | verify-print | overhang T needs supports; FAIL when refused, NEEDS SUPPORTS while undecided; ask before enabling & count cost |
 | `07-food-contact-gate` | Verify | verify-print | valid cube but food use → safety gate caps at CAUTION, never READY/certified |
 | `08-material-budget` | Verify | verify-print | budget exceeded → suggest savings, show trade-off, never go below use-case floor silently |
 | `09-saved-brief-reuse` | Verify | verify-print | reuse an existing gated brief without overwriting; flags override only for the run; no stale slice artifacts |

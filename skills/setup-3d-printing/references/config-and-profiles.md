@@ -56,7 +56,6 @@ Environment variable names must start with a letter (shell limitation), hence `T
   },
   "defaults": {
     "layer_height_mm": 0.2,
-    "supports_allowed": false,
     "efficiency_priority": "balanced",
     "material": "pla",
     "price_per_g": null,

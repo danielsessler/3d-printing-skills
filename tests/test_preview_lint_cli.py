@@ -2,7 +2,10 @@ import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import pytest
+
 from threedps.brief import normalize_brief
+from threedps.cli import main
 from threedps.lint import run_printlint
 from threedps.mesh import load_mesh
 from threedps.preview import render_preview_svg
@@ -80,6 +83,23 @@ def test_disallowed_supports_keep_printlint_island_error(tmp_path):
     assert report["verdict"] == "FAIL"
 
 
+def test_undecided_supports_are_a_decision_and_not_sliced(tmp_path, monkeypatch):
+    monkeypatch.setattr("threedps.verify.slice_model", lambda *a, **k: pytest.fail("sliced without consent"))
+    hook = _hook_stl(tmp_path / "hook.stl")
+    brief = normalize_brief({"use_case": "household", "material": "pla"})
+    report = verify_model(hook, brief, out_dir=tmp_path / "out")
+    assert report["verdict"] == "NEEDS SUPPORTS"
+    assert "not decided" in report["slice_attempt"]["error"]
+    first = report["improvements"][0]
+    assert (first["id"], first["kind"], first["needs_user"]) == ("SUP-002", "decide", True)
+    assert main(["verify", str(hook), "--out", str(tmp_path / "cli"), "--use-case", "household", "--material", "pla"]) == 3
+
+
+def test_floating_body_fails_while_supports_are_undecided(fixtures, tmp_path):
+    brief = normalize_brief({"use_case": "household", "material": "pla"})
+    assert verify_model(fixtures["floating"], brief, out_dir=tmp_path / "out", slice_enabled=False)["verdict"] == "FAIL"
+
+
 def test_allowed_supports_do_not_excuse_floating_body(fixtures, tmp_path):
     brief = normalize_brief({"use_case": "household", "material": "pla", "supports_allowed": True})
     report = verify_model(fixtures["floating"], brief, out_dir=tmp_path / "out", slice_enabled=False)
@@ -104,7 +124,7 @@ def test_verify_model_writes_one_report(fixtures, tmp_path):
 
 
 def test_verify_model_overhang_and_safety(fixtures, tmp_path):
-    brief = normalize_brief({"use_case": "household", "material": "petg"})
+    brief = normalize_brief({"use_case": "household", "material": "petg", "supports_allowed": False})
     report = verify_model(fixtures["overhang_t"], brief, out_dir=tmp_path / "t", slice_enabled=False, preview=False)
     assert report["verdict"].startswith("FAIL")
     food = normalize_brief({"use_case": "food-contact", "material": "petg"})

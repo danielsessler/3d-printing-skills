@@ -19,7 +19,7 @@ def test_defaults_fill_and_valid_use_case_alias():
     b = normalize_brief({"use_case": "dirty"})
     assert b["use_case"] == "dirty-workshop"
     assert b["environment"] == "indoor"
-    assert b["supports_allowed"] is False
+    assert b["supports_allowed"] is None
     assert b["quantity"] == 1
     assert b["efficiency_priority"] == "strength_per_gram"
     assert b["nozzle_mm"] == 0.4

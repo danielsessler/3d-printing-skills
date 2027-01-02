@@ -99,12 +99,13 @@ It also points out thick areas where a cavity would really save plastic, after c
 
 Generated files stay in `<file-dir>/3dps-output/<stem>/` (`part.step/` and so on for formats other than STL), which ignores itself in git: one `report.json` and one before/after picture (`changes.jpg` and `.svg`), overwritten each run, plus `ready.3mf` and G-code when sliced (`--preview` adds an SVG). `brief.json`, `part.py` and `part.stl` are your sources and are not ignored. A custom `--out DIR` is not ignored either.
 
-**Verdicts / exit codes**: `READY (sliced)` or `PASS (static)` → 0; `CAUTION — TEST FIRST` → 1; `FAIL` → 2.
+**Verdicts / exit codes**: `READY (sliced)` or `PASS (static)` → 0; `CAUTION — TEST FIRST` → 1; `FAIL` → 2; `NEEDS SUPPORTS` → 3.
 
 | Tier | Meaning |
 | --- | --- |
-| `FAIL` | Won't print / fails the use case: broken/non-volume mesh, too big, floating bodies, body mismatch, supports required but not allowed, walls below floor, fit too tight, slice failed, whole-job budget exceeded (sliced) |
-| `CAUTION — TEST FIRST` | Printable but uncertain or suboptimal: supports allowed/costed (including `SUP-001` after a supported slice), long bridges, marginal walls, material mismatch, uncalibrated/declared fits, slicer warnings, heuristic or unverified budget overrun, slicer missing grams/time, thin-wall check failed, printlint error, **or any safety gate** (a ceiling, never a pass) |
+| `FAIL` | Won't print / fails the use case: broken/non-volume mesh, too big, floating bodies, body mismatch, supports required but refused, walls below floor, fit too tight, slice failed, whole-job budget exceeded (sliced) |
+| `NEEDS SUPPORTS` | Nothing is broken, but the part needs supports and the user has not decided about them (`supports_allowed` is `null`). Not a pass and not sliced: offer a redesign, another orientation or a split first, then supports with their cost |
+| `CAUTION — TEST FIRST` | Printable but uncertain or suboptimal: supports approved but not sliced yet, long bridges, marginal walls, material mismatch, uncalibrated/declared fits, slicer warnings, heuristic or unverified budget overrun, slicer missing grams/time, thin-wall check failed, printlint error, **or any safety gate** (a ceiling, never a pass) |
 | `PASS (static)` | Static checks pass, not sliced (or slice unavailable due to preset/config mismatch) — never "will print" |
 | `READY (sliced)` | Static pass + slice succeeded with **validated** real presets + G-code readback confirms requested supports/settings + measured grams/time reported + no warnings + whole-job totals within budget + no safety gate |
 
