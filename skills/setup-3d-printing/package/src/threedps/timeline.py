@@ -9,6 +9,8 @@ from __future__ import annotations
 import base64
 import io
 import json
+import unicodedata
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +39,40 @@ _VIEWS = (
 _BACKGROUND = (247, 248, 250)
 _GREY, _RED, _BLUE = (205, 209, 216), (229, 72, 77), (62, 132, 246)
 _PIECES = ((132, 190, 140), (232, 178, 96), (172, 146, 220), (120, 188, 205))
-# Pillow's built-in font lacks these characters.
-_FONT_FALLBACK = str.maketrans({"—": "-", "×": "x", "·": "|"})
+_SYSTEM_FONTS = ("Arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "NotoSans-Regular.ttf")
+# Pillow's built-in font lacks these characters, and all accented letters.
+_FONT_FALLBACK = str.maketrans({"—": "-", "–": "-", "×": "x", "·": "|", "−": "-", "ß": "ss"})
 _LEGEND = "blue = surface changed since the previous step · red = steep overhang · all panels at the same scale"
+
+
+@lru_cache
+def _system_font() -> str | None:
+    """A font file with accented letters, or None when only Pillow's built-in one is there."""
+    from PIL import ImageFont
+
+    for name in _SYSTEM_FONTS:
+        try:
+            ImageFont.truetype(name, 12)
+        except OSError:
+            continue
+        return name
+    return None
+
+
+@lru_cache
+def _font(size: int):
+    from PIL import ImageFont
+
+    name = _system_font()
+    return ImageFont.truetype(name, size) if name else ImageFont.load_default(size)
+
+
+def _plain(text: str) -> str:
+    """Text with only the characters the picture font can draw."""
+    if _system_font():
+        return text
+    text = unicodedata.normalize("NFKD", text.translate(_FONT_FALLBACK))
+    return "".join(c for c in text if not unicodedata.combining(c))
 
 
 def _simplified(mesh):
@@ -155,9 +188,9 @@ def _extent(mesh) -> float:
     return float(max(spans))
 
 
-def _draw(mesh, colors: np.ndarray, direction: np.ndarray, scale: float) -> np.ndarray:
+def _draw(mesh, colors: np.ndarray, direction: np.ndarray, scale: float, *, size: int = _PANEL) -> np.ndarray:
     """Depth-buffered orthographic render as an RGB array."""
-    size = _PANEL * _SUPERSAMPLE
+    final, size = size, size * _SUPERSAMPLE
     scale *= _SUPERSAMPLE
     right, up, towards = _basis(direction, np.array([0.0, 0.0, 1.0]))
     vertices = np.asarray(mesh.vertices, dtype=float)
@@ -201,7 +234,7 @@ def _draw(mesh, colors: np.ndarray, direction: np.ndarray, scale: float) -> np.n
         for dx, dy in ((0, 0), (1, 0), (0, 1)):
             seen = ez >= buffer[ey + dy, ex + dx]
             image[ey[seen] + dy, ex[seen] + dx] = (52, 58, 68)
-    return image.reshape(_PANEL, _SUPERSAMPLE, _PANEL, _SUPERSAMPLE, 3).mean(axis=(1, 3)).astype(np.uint8)
+    return image.reshape(final, _SUPERSAMPLE, final, _SUPERSAMPLE, 3).mean(axis=(1, 3)).astype(np.uint8)
 
 
 def _step_panels(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -242,10 +275,8 @@ def _split_panel(pieces: list[Any]) -> dict[str, Any]:
     }
 
 
-def _write_images(
-    out_dir: Path, name: str, panels: list[dict[str, Any]], *, stem: str = IMAGE_STEM, legend: str | None = None
-) -> dict[str, str]:
-    from PIL import Image, ImageDraw, ImageFont
+def _write_images(out_dir: Path, name: str, panels: list[dict[str, Any]]) -> dict[str, str]:
+    from PIL import Image, ImageDraw
 
     scale = (_PANEL - 36) / max(max(_extent(p["mesh"]) for p in panels), 1e-6)
     width = max(2 * _MARGIN + len(panels) * _PANEL + (len(panels) - 1) * _GAP, 700)
@@ -258,11 +289,11 @@ def _write_images(
     ]
 
     def text(x: int, y: int, value: str, size: int, color: str) -> None:
-        draw.text((x, y), value.translate(_FONT_FALLBACK), font=ImageFont.load_default(size), fill=color)
+        draw.text((x, y), _plain(value), font=_font(size), fill=color)
         svg.append(f'<text x="{x}" y="{y + size}" font-size="{size}" fill="{color}">{_esc(value)}</text>')
 
     text(_MARGIN, 10, name, 18, "#111111")
-    text(_MARGIN, 36, _LEGEND if legend is None else legend, 12, "#555555")
+    text(_MARGIN, 36, _LEGEND, 12, "#555555")
     for column, panel in enumerate(panels):
         x = _MARGIN + column * (_PANEL + _GAP)
         text(x, _HEADER + 8, panel["title"], 14, "#111111")
@@ -277,25 +308,10 @@ def _write_images(
             svg.append(f'<image x="{x}" y="{y}" width="{_PANEL}" height="{_PANEL}" href="data:image/png;base64,{data}"/>')
             text(x + 8, y + 6, view, 11, "#777777")
     svg.append("</svg>")
-    jpg_path, svg_path = out_dir / f"{stem}.jpg", out_dir / f"{stem}.svg"
+    jpg_path, svg_path = out_dir / f"{IMAGE_STEM}.jpg", out_dir / f"{IMAGE_STEM}.svg"
     canvas.save(jpg_path, quality=90)
     svg_path.write_text("\n".join(svg), encoding="utf-8")
     return {"jpg": str(jpg_path), "svg": str(svg_path)}
-
-
-def render_draft(out_dir: Path, mesh, name: str) -> dict[str, str]:
-    """Picture of rough geometry for the draft approval gate. Runs no checks."""
-    light = _simplified(mesh)
-    if light is None:
-        raise ValueError("Model is too detailed to draw; export a simpler draft.")
-    x, y, z = (float(v) for v in mesh.extents)
-    panel = {
-        "mesh": light,
-        "colors": np.tile(np.array(_GREY, dtype=float), (len(light.faces), 1)),
-        "title": f"{x:.1f} × {y:.1f} × {z:.1f} mm",
-        "text": "shown in print orientation",
-    }
-    return _write_images(out_dir, name, [panel], stem="draft", legend="DRAFT — NOT VERIFIED")
 
 
 def update_timeline(

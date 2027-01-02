@@ -40,7 +40,7 @@ python3 <this-skill-dir>/scripts/setup.py --yes
 Check environment any time:
 
 ```bash
-<venv>/bin/3dps doctor --require 0.4.0
+<venv>/bin/3dps doctor --require 0.5.0
 ```
 
 ### 2. Detect what is installed
@@ -68,14 +68,14 @@ Then write the config:
   --backend <backend> \
   --printer "<printer model>" \
   --nozzle 0.4 --layer-height 0.2 --material pla \
-  [--bed-type "Textured PEI Plate"]
+  [--bed-type "<build plate name in the slicer>"]
 ```
 
 Optional explicit overrides if auto-selection is wrong: `--machine-preset`, `--process-preset`, `--filament-preset`. The command:
 - resolves real profile files (including `inherits`/`include` chains) from the slicer's preset tree, keeping vendor variants separate,
 - **validates** the machine/process/filament triple (printer model match, nozzle, `compatible_printers`, filament `filament_type` — e.g. support materials are rejected); an unknown printer or incompatible preset is an error, never silently substituted,
 - derives bed size from the machine preset,
-- sets the build-plate type for Bambu Studio/OrcaSlicer (default `Textured PEI Plate`, override with `--bed-type`; needed so PETG/ABS/ASA etc. slice on printers like P1S),
+- sets the build-plate type for Bambu Studio/OrcaSlicer (**ask which plate the user prints on** and pass it as `--bed-type`; without an answer it falls back to `Textured PEI Plate`, because some plates are refused for PETG, ABS or ASA),
 - maps compatible filament presets for every supported material (canonical names; aliases like `nylon` accepted),
 - saves to `~/.config/3d-printing-skills/config.json`.
 
@@ -106,7 +106,7 @@ The answer is cleared when a different printer is configured.
 
 ### 5. Optional calibration
 
-Recommend printing a coupon once for a new printer/material (especially fits, overhangs, bridging):
+Recommend printing a coupon once for a new printer/material, and say what it is for: a small test print that shows which gap fits well on this printer. Trying the loose peg is enough, no calipers needed.
 
 ```bash
 <venv>/bin/3dps coupon   # writes ./3dps-output/coupon.stl (git-ignored)

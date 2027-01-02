@@ -7,7 +7,7 @@ Agent skills for **creating new printable STL files** and **verifying whether a 
 | Skill | What it does |
 | --- | --- |
 | [`setup-3d-printing`](skills/setup-3d-printing/SKILL.md) | Bootstraps the shared Python env, detects installed slicers (**Bambu Studio, OrcaSlicer, PrusaSlicer**) and real machine/process/filament presets, writes user-level config. Asks before any system install; never hardcodes hardware. |
-| [`make-stl`](skills/make-stl/SKILL.md) | Intake → **spec approval** → **quick-draft approval** → parametric `build123d` source (`part.py`) → print-oriented STL seated at Z=0 → material-saving pass → verification before handoff; also edits existing scripts/STLs. |
+| [`make-stl`](skills/make-stl/SKILL.md) | Intake → **pick from up to four ideas** → **approve one draft** (picture, 3D view, short spec) → parametric `build123d` source (`part.py`) → print-oriented STL seated at Z=0 → material-saving pass → verification before handoff; also edits existing scripts/STLs. |
 | [`verify-print`](skills/verify-print/SKILL.md) | Standalone checks on STL/3MF/OBJ/PLY/STEP: mesh/bed/overhang/thin-wall/fits/use-case/material/safety, what improved since the last run, what can still be improved (including splitting a part), optional headless slicing for a **READY (sliced)** verdict. |
 
 Shared engine: one Python package (`threedps`, console command `3dps`) bundled in the setup skill and installed into a user-level venv — so the skills stay portable and work from any project.
@@ -33,7 +33,7 @@ It creates `~/.local/share/3d-printing-skills/venv` (Python 3.12 via `uv`; `prin
 ```bash
 <venv>/bin/3dps setup detect --json
 <venv>/bin/3dps setup presets --backend <backend> --kind machine --match "<printer>"
-<venv>/bin/3dps setup configure --backend <backend> --printer "<printer model>" --nozzle 0.4 --material pla --bed-type "Textured PEI Plate"
+<venv>/bin/3dps setup configure --backend <backend> --printer "<printer model>" --nozzle 0.4 --material pla --bed-type "<build plate>"
 ```
 
 Setup also asks how improvements should be applied: `ask` lets you pick each change, `auto` lets the agent apply safe geometry fixes. Change it any time with `3dps setup preferences --improvements ask|auto`. Use `--enclosure yes|no` to record whether the printer is enclosed.
@@ -44,13 +44,14 @@ Ask before installing a slicer. Use an already-installed one; only install OrcaS
 
 ### Design workflow (`make-stl`)
 
-New parts and existing-part revisions go through two explicit user approval gates before the final STL is built:
+Pictures come first, because a wrong height, side or idea is obvious in a picture and easy to miss in text:
 
-1. **Specification approval** — the agent turns the brief into a short specification (function, dimensions/fits, use case, material, supports, budgets, assumptions and acceptance criteria) and waits for the user to approve it. No job folder, model code or STL before approval.
-2. **Quick-draft approval** — after spec approval, the agent shows a fast, deliberately rough visual of how the final part could look, clearly labelled **DRAFT — NOT VERIFIED** (no full verification, slicing, verdict or material/time claims) and waits for approval. A rough scratch mesh is allowed only in a draft location, not as `part.stl`.
-3. **Final build and verify** — only after draft approval does the agent build the real parametric part, export `part.stl`, run `3dps verify` and report honestly.
+1. **Ideas** — the agent sketches up to four clearly different solutions in one picture, each alone and in use, and the user picks or mixes them. Four is the limit: when the solution is clear, it shows fewer or goes straight to the draft.
+2. **Draft** — one detailed picture of the pick (in use, cut open, with sizes marked and guesses in red), a 3D view to turn around, and a short spec. It is labelled **DRAFT — NOT VERIFIED**. The agent asks about every guess that changes shape, fit or strength and waits for approval.
+3. **Final build and verify** — only then does the agent build the parametric part, export `part.stl`, run `3dps verify` and report honestly.
+4. **Strength** — the agent slices the part at `light`, `normal` and `strong` and the user chooses with real grams and minutes.
 
-If requirements change, the spec gate runs again (followed by a new draft). Small changes to existing dimensions need only one approval of a short change note; larger revisions also get a draft. The full instructions are in [`skills/make-stl/SKILL.md`](skills/make-stl/SKILL.md).
+Small changes to existing dimensions need only one approval of a short change note. If feedback questions the idea itself, the agent goes back to step 1. The full instructions are in [`skills/make-stl/SKILL.md`](skills/make-stl/SKILL.md).
 
 ```bash
 # Create a job folder (brief.json + parametric part.py)
@@ -68,8 +69,13 @@ If requirements change, the spec gate runs again (followed by a new draft). Smal
 # Pieces of a split part: also checks the budget for all pieces together
 3dps verify part_a.stl part_b.stl --brief brief.json
 
-# Picture of a rough draft, without any check
-3dps preview draft.stl
+# Picture and 3D view of a rough draft, without any check
+3dps preview draft.stl --with bottle=bottle.stl --cut x=20 --front +y
+# Compare up to four models side by side
+3dps preview now.stl new.stl --label Now --label New
+
+# Grams and time at light, normal and strong
+3dps strength part.stl --brief brief.json
 ```
 
 Each run prints a short summary: verdict, material and time saved since the last and first run, and what can still be improved. When a test cut shows that separate pieces need clearly less support, it suggests splitting the part to screw or glue together.
@@ -93,7 +99,7 @@ Safety gates (food, child toys, medical, mains, pressure, overhead, safety-criti
 
 ### Material saving & use cases
 
-Every brief carries use case, environment, load/abuse, safety, printer/nozzle/material, supports allowed, fits, quantities, budgets (`max_material_g`, `max_time_min`, `max_cost` + optional `material_cost_per_g`), efficiency priority, and optional minimum-material lightweighting (`minimize_material`, `cutout_shape`: `organic` Voronoi / `hexagon` / `circle` / `square`; the skill asks whether the user wants minimum material and which shape). Presets:
+Every brief carries use case, environment, load/abuse, safety, printer/nozzle/material, supports allowed, fits, quantities, budgets (`max_material_g`, `max_time_min`, `max_cost` + optional `material_cost_per_g`), efficiency priority, and optional minimum-material lightweighting (`minimize_material`, `cutout_shape`: `organic` Voronoi / `hexagon` / `circle` / `square`; the skill asks whether the user wants minimum material and which shape). `strength` (`light`, `normal`, `strong`) is the user's choice of walls and infill instead of the preset; less than the preset suggests is reported as a warning. Presets:
 `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`.
 
 Both skills run a material-saving pass: avoid supports by geometry, shell+infill instead of solid, classify true bridges vs cantilevers, report estimated/sliced grams (part + supports + purge + coupon) and time, show trade-offs, and **never silently go below the use-case strength floor** (no infill-below-floor tips). Whole-job budgets count quantity × per-copy + coupon; when slicing is available the generated coupon is sliced too. Unmeasured budgets/price cap at CAUTION.
@@ -147,7 +153,7 @@ uv pip install --python .venv/bin/python -e skills/setup-3d-printing/package pyt
 .venv/bin/pytest
 ```
 
-Tests cover mesh measurements, fixtures (good cube, missing face, flipped normal, thin wall, overhang T, floating island, bed overflow, multi-body), use-case/material/safety/budget rules, material estimate, coupons, helpers, previews, CLI, and an optional real-slicer integration test that runs when a slicer is installed.
+Tests cover mesh measurements, fixtures (good cube, missing face, flipped normal, thin wall, overhang T, floating island, bed overflow, multi-body), use-case/material/safety/budget rules, material estimate, coupons, helpers, ideas and drafts, strength, previews, CLI, and an optional real-slicer integration test that runs when a slicer is installed.
 
 GitHub Actions runs the tests on every pull request. `evals/run.py` checks agent behaviour with an agent and judge of your choice; see [`evals/README.md`](evals/README.md).
 

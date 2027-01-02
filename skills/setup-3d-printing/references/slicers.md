@@ -57,7 +57,7 @@ For a verify run the engine writes a temporary work dir containing fully resolve
   "<model.stl>"
 ```
 
-Process overrides applied to `process.json` before slicing, from the use-case preset:
+Process overrides applied to `process.json` before slicing, from the use-case preset or the user's chosen `strength`:
 - `wall_loops` (perimeters; use-case recommended, or minimum when `efficiency_priority == "material"`)
 - `sparse_infill_density` (e.g. `25%`)
 - `sparse_infill_pattern` (e.g. `gyroid`)

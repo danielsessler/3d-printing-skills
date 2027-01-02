@@ -30,6 +30,9 @@ def materials_meta() -> dict[str, Any]:
     return {"schema_version": raw.get("schema_version"), "disclaimer": raw.get("disclaimer")}
 
 
+# What the user can pick instead of the use-case preset: walls and infill %.
+STRENGTHS: dict[str, tuple[int, float]] = {"light": (2, 10.0), "normal": (3, 15.0), "strong": (4, 30.0)}
+
 CUTOUT_SHAPES = ["organic", "hexagon", "circle", "square"]
 CUTOUT_SHAPE_ALIASES = {
     "organic": "organic",

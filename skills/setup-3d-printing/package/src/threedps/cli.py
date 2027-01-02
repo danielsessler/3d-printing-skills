@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .data import STRENGTHS
+from .draft import FRONTS
 from .paths import IMPROVEMENT_MODES
 
 
@@ -201,6 +203,8 @@ def _cmd_init_job(args: argparse.Namespace) -> int:
         raw["material"] = args.material
     if args.description:
         raw["description"] = args.description
+    if args.strength:
+        raw["strength"] = args.strength
     if getattr(args, "minimize_material", False):
         raw["minimize_material"] = True
     if getattr(args, "cutout_shape", None):
@@ -314,6 +318,8 @@ def _load_verify_brief(args: argparse.Namespace, model: Path, out_dir: Path) -> 
                 raw["material"] = args.material
             if args.printer:
                 raw["printer"] = args.printer
+            if args.strength:
+                raw["strength"] = args.strength
             brief = normalize_brief(raw)
             brief["assumptions"] = [
                 "No brief supplied: assumed household/indoor/no load/no material specified; pass --brief or edit brief.json for accurate use-case checks."
@@ -327,7 +333,9 @@ def _load_verify_brief(args: argparse.Namespace, model: Path, out_dir: Path) -> 
         brief["material"] = args.material
     if args.printer:
         brief["printer"] = args.printer
-    if args.use_case or args.material or args.printer:
+    if args.strength:
+        brief["strength"] = args.strength
+    if args.use_case or args.material or args.printer or args.strength:
         brief = normalize_brief(brief)
     return brief, is_new
 
@@ -411,21 +419,91 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_preview(args: argparse.Namespace) -> int:
+def _cmd_strength(args: argparse.Namespace) -> int:
     from . import paths as pths
-    from .mesh import load_mesh
-    from .timeline import render_draft
+    from .strength import compare_strengths, render_strengths
 
     model = Path(args.file).resolve()
     if not model.is_file():
         print(f"error: model file not found: {model}", file=sys.stderr)
         return 2
-    out_dir = pths.prepare_output_dir(Path(args.out) if args.out else pths.default_output_dir(model))
-    result = render_draft(out_dir, load_mesh(model), args.title or model.stem)
+    try:
+        brief, _ = _load_verify_brief(args, model, pths.default_output_dir(model))
+        result = compare_strengths(
+            model,
+            brief,
+            pths.load_config(),
+            slice_enabled=not args.no_slice,
+            slicer_backend=args.slicer,
+            timeout=args.timeout,
+        )
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         _print_json(result)
     else:
-        print(f"DRAFT — NOT VERIFIED: {result['jpg']} (also .svg)")
+        print(render_strengths(result))
+    return 0
+
+
+def _axis_position_arg(value: str) -> tuple[str, float]:
+    axis, _, position = value.partition("=")
+    try:
+        if axis.lower() in {"x", "y", "z"}:
+            return axis.lower(), float(position)
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError(f"must look like x=20, got {value!r}")
+
+
+def _named_file_arg(value: str) -> tuple[str, str]:
+    name, separator, path = value.partition("=")
+    return (name, path) if separator and name and path else (Path(value).stem, value)
+
+
+def _cmd_preview(args: argparse.Namespace) -> int:
+    from . import paths as pths
+    from .draft import NOTICE, Idea, draw_draft, draw_ideas
+
+    models = [Path(f).resolve() for f in args.file]
+    around = dict(args.around)
+    for model in (*models, *map(Path, around.values())):
+        if not model.is_file():
+            print(f"error: model file not found: {model}", file=sys.stderr)
+            return 2
+    if args.label and len(args.label) != len(models):
+        print(f"error: {len(models)} files need {len(models)} --label values, got {len(args.label)}", file=sys.stderr)
+        return 2
+    labels = args.label or [m.stem for m in models]
+    several = len(models) > 1
+    default = models[0].with_name("ideas.stl") if several else models[0]
+    folder = Path(args.out) if args.out else pths.default_output_dir(default)
+    try:
+        if several:
+            if args.cut:
+                raise ValueError("--cut works with one file; draw the chosen idea on its own")
+            ideas = [Idea(label, model, around=around) for label, model in zip(labels, models)]
+            result = draw_ideas(folder, ideas, title=args.title or "Ideas", front=args.front, below=args.below)
+        else:
+            result = draw_draft(
+                folder,
+                models[0],
+                title=args.title or labels[0],
+                around=around,
+                cut=args.cut,
+                front=args.front,
+                below=args.below,
+            )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json(result)
+    else:
+        print(f"{NOTICE}: {result['jpg']}")
+        if result.get("html"):
+            print(f"3D view: {result['html']}")
     return 0
 
 
@@ -446,7 +524,7 @@ def _cmd_coupon(args: argparse.Namespace) -> int:
 def _cmd_lighten(args: argparse.Namespace) -> int:
     from .data import use_case_info
     from .lightweight import voronoi_lighten
-    from .rules import wall_count
+    from .rules import print_settings
 
     brief = None
     if args.brief:
@@ -507,6 +585,7 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
             margin = max(2.5, min_wall * 2.0)
         if cell is None:
             cell = 12.0
+    perimeters, infill_pct = print_settings(brief or {}, preset)
     info = voronoi_lighten(
         args.input,
         args.out,
@@ -521,8 +600,8 @@ def _cmd_lighten(args: argparse.Namespace) -> int:
         symmetry=args.symmetry,
         shape=shape,
         style=style_arg,
-        perimeters=wall_count(brief or {}, preset),
-        infill_pct=float(preset.get("infill_pct", 15)),
+        perimeters=perimeters,
+        infill_pct=infill_pct,
         nozzle_mm=float(brief["nozzle_mm"]) if brief else 0.4,
         material=(brief.get("material") if brief else None) or "pla",
         allow_no_saving=args.allow_no_saving,
@@ -642,7 +721,7 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(func=_cmd_setup)
     q = setup_sub.add_parser("configure", help="Select real slicer presets and save workshop config.")
     q.add_argument("--backend", help="bambu-studio | orcaslicer | prusaslicer")
-    q.add_argument("--printer", help="Printer model name, e.g. 'Bambu Lab P1S'")
+    q.add_argument("--printer", help="Printer model name as shown in the slicer")
     q.add_argument("--nozzle", type=float, default=0.4)
     q.add_argument("--layer-height", type=float, default=0.2)
     q.add_argument("--material", default="pla")
@@ -676,6 +755,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--use-case", default="household")
     p.add_argument("--material", default=None)
     p.add_argument("--environment", default="indoor")
+    p.add_argument("--strength", choices=list(STRENGTHS), help="The user's choice of walls and infill (default: from the use case)")
     p.add_argument("--minimize-material", action="store_true", help="Ask/design for minimum material with symmetrical cut-outs")
     p.add_argument("--cutout-shape", type=_cutout_shape_arg, metavar="{organic,hexagon,circle,square}", default=None)
     p.add_argument("--description")
@@ -695,13 +775,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--use-case")
     p.add_argument("--material")
     p.add_argument("--printer")
+    p.add_argument("--strength", choices=list(STRENGTHS), help="Override the brief's strength for this run")
     p.add_argument("--json", action="store_true")
     p.add_argument("--verbose", action="store_true")
     p.set_defaults(func=_cmd_verify)
 
-    p = sub.add_parser("preview", help="Draw rough geometry for draft approval, without running any check.")
+    p = sub.add_parser("strength", help="Slice the part at light, normal and strong and compare grams and time.")
     p.add_argument("file", help="STL, 3MF, OBJ, PLY or STEP file")
-    p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, git-ignored)")
+    p.add_argument("--brief", help="print-brief.json path")
+    p.add_argument("--no-slice", action="store_true", help="Rough estimates only")
+    p.add_argument("--slicer", help="bambu-studio | orcaslicer | prusaslicer | auto")
+    p.add_argument("--timeout", type=_positive_int_arg, default=180)
+    p.add_argument("--use-case")
+    p.add_argument("--material")
+    p.add_argument("--printer")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_strength, strength=None, out=None)
+
+    p = sub.add_parser("preview", help="Draw rough geometry for draft approval, without running any check.")
+    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; 2 to 4 files are compared side by side")
+    p.add_argument("--label", action="append", help="Name for a file; repeat once per file")
+    p.add_argument("--with", dest="around", action="append", type=_named_file_arg, default=[], metavar="NAME=FILE", help="Stand-in for something the part is used with; repeatable")
+    p.add_argument("--cut", type=_axis_position_arg, metavar="AXIS=MM", help="Also show the part cut open, e.g. x=20")
+    p.add_argument("--front", choices=FRONTS, default="-y", help="Side the user looks at (default -y); write --front=-x for negative axes")
+    p.add_argument("--below", action="store_true", help="Look from underneath, for parts under a desk or shelf")
+    p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, or .../ideas/ for several files; git-ignored)")
     p.add_argument("--title")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_preview)

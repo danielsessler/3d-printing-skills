@@ -234,7 +234,7 @@ def test_preview_draws_a_draft_without_verifying(fixtures, capsys):
     assert main(["preview", str(fixtures["cube"]), "--json"]) == 0
     images = json.loads(capsys.readouterr().out)
     assert Path(images["jpg"]).name == "draft.jpg"
-    assert "NOT VERIFIED" in Path(images["svg"]).read_text()
+    assert "NOT VERIFIED" in Path(images["html"]).read_text()
     assert not (Path(images["jpg"]).parent / "report.json").exists()
 
 

@@ -16,13 +16,13 @@ from .lint import run_printlint
 from .mesh import analyze_mesh, load_mesh
 from .preview import render_preview_svg
 from .report import REPORT_NAME, build_improvements, compare, load_previous, snapshot
-from .rules import evaluate, wall_count
+from .rules import evaluate, print_settings
 from .slicers import bed_exclusions, clean_generated_outputs, slice_model
 from .split import suggest_split
 from .timeline import update_timeline
 
 
-def _resolve_context(brief: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+def resolve_context(brief: dict[str, Any]) -> dict[str, Any]:
     preset = use_case_info(brief["use_case"])
     material_key = brief.get("material") or recommend_material(brief)
     try:
@@ -31,6 +31,12 @@ def _resolve_context(brief: dict[str, Any], config: dict[str, Any]) -> dict[str,
         material_key = "pla"
     material = material_info(material_key) or material_info("pla") or {}
     return {"preset": preset, "material_key": material_key, "material": material}
+
+
+def overhang_limit_deg(brief: dict[str, Any], material: dict[str, Any]) -> float:
+    """Steepest overhang printed without supports: calibrated when known, else by material."""
+    calibrated = (brief.get("calibration_overrides") or {}).get("max_overhang_deg")
+    return float(material.get("max_overhang_deg", 45.0) if calibrated is None else calibrated)
 
 
 # Bambu Studio placed parts 3 mm from a blocked area and refused them at 2 mm.
@@ -84,7 +90,7 @@ def verify_model(
     else:
         prepared = normalize_brief(brief)
     effective_brief = apply_config_defaults(prepared, config)
-    ctx = _resolve_context(effective_brief, config)
+    ctx = resolve_context(effective_brief)
     preset = ctx["preset"]
     material_key = ctx["material_key"]
     material = ctx["material"]
@@ -93,10 +99,7 @@ def verify_model(
     nozzle = float(effective_brief.get("nozzle_mm") or 0.4)
     layer_height = float(effective_brief.get("layer_height_mm") or 0.2)
 
-    overhang_limit = calibration.get("max_overhang_deg")
-    if overhang_limit is None:
-        overhang_limit = material.get("max_overhang_deg", 45.0)
-    overhang_limit = float(overhang_limit)
+    overhang_limit = overhang_limit_deg(effective_brief, material)
     flow_multiplier = float(calibration.get("flow_multiplier") or 1.0)
 
     min_wall = max(float(preset.get("min_wall_mm", 1.2)), nozzle)
@@ -159,8 +162,7 @@ def verify_model(
         slice_result: dict[str, Any] | None = None
         slice_attempt: dict[str, Any] | None = None
         if slice_enabled:
-            perimeters = wall_count(effective_brief, preset)
-            infill_pct = float(preset.get("infill_pct", 15))
+            perimeters, infill_pct = print_settings(effective_brief, preset)
             backend = slicer_backend or effective_brief.get("slicer") or "auto"
             cfg_slicer = config.get("slicer") if isinstance(config.get("slicer"), dict) else {}
             raw_slice = slice_model(

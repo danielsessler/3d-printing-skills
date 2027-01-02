@@ -8,14 +8,14 @@ license: MIT
 
 Give an honest, use-case-aware answer to **"will this print?"** — without claiming geometry checks prove success or safety. Works standalone on existing STL/3MF/OBJ/PLY/STEP files and is the required gate for `make-stl`.
 
-Verification itself does not edit a model. If the user asks for a redesign, a revision or a new part (rather than verifying what exists), hand off to `make-stl` and follow its approval table: new designs need a specification and a draft approved, small changes need one approval. Choosing a suggested improvement during verification follows the improvement rules below.
+Verification itself does not edit a model. If the user asks for a redesign, a revision or a new part (rather than verifying what exists), hand off to `make-stl` and follow its table: new designs start with ideas to pick from and need a draft approved, small changes need one approval. Choosing a suggested improvement during verification follows the improvement rules below.
 
 ## Preconditions
 
 Use the shared venv/CLI created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`):
 
 ```bash
-<venv>/bin/3dps doctor --require 0.4.0
+<venv>/bin/3dps doctor --require 0.5.0
 ```
 
 If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
@@ -29,6 +29,7 @@ If `doctor` rejects `--require` or reports `engine_version` as too old, the engi
 If a `brief.json` beside the model or in `<file-dir>/3dps-output/<stem>/` exists, **verify that it is the current brief for this part** before reusing it (the CLI discovers and uses it automatically when `--brief` is omitted; it never overwrites an existing saved brief). If flags like `--use-case/--material/--printer` override a saved brief, report the effective values; the saved file is left untouched. Otherwise create a brief with defaults and explicit assumptions, asking the user **at most 3 blocking questions** (with recommended answers):
 
 - Use case: `decorative`, `household`, `dirty-workshop` (rough/abusive/grime → sturdy rules), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. (Aliases accepted.)
+  An everyday indoor holder, hook or organizer is `household`, also when it hangs on a wall and holds something light, up to about a kilogram. `mechanical-load` is for parts that carry several kilograms or work against force.
 - Environment / max temperature; load type and direction (`xy`/`z`).
 - Printer/nozzle/material (if omitted: the workshop default when it suits the part, otherwise the recommendation plus a `MAT-008` warning to resolve with the user), supports allowed? (default **no**), dimensions/fits/moving parts, quantity, material/time budget, safety category.
 
@@ -40,7 +41,7 @@ Don't assume a joint's purpose or a material's fitness silently. Unknown or miss
 <venv>/bin/3dps verify <file> [<file> ...] [--brief brief.json] [--out DIR] [--slicer <backend>]
 ```
 
-Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`), `--use-case`, `--material`, `--printer`, `--json`, `--timeout`.
+Useful flags: `--no-slice` (static only), `--preview` (also write `preview.svg`), `--use-case`, `--material`, `--printer`, `--strength`, `--json`, `--timeout`.
 
 - Pass **all pieces of a split part in one command**. Each gets its own report without the budget, and `All pieces together` checks the budget against their sum (sliced only if every piece was sliced); relay both.
 - The terminal summary is the report: verdict, material, what changed since the last and first run, and what can be improved. Relay it in chat. **Do not write extra report, summary or notes files.**
@@ -70,6 +71,16 @@ Never enable supports without the user's confirmation (`brief.supports_allowed =
 - PrusaSlicer v1 requires explicit absolute `.ini` paths; missing presets, material mismatch, or an effective G-code config block that contradicts requested supports/infill/perimeters/layer height causes the slice to be unavailable/failed rather than a false READY.
 - Slicing is local only — never send a job to a printer.
 - `slice.backend_source` / `slice_attempt.backend_source` says why a backend was used: `explicit` (`--slicer`/brief), `config` (saved workshop config), or `auto-detected` (first detected: Bambu → Orca → Prusa). If the backend is not what the user expects, check `3dps setup detect`; switch with `3dps setup configure --backend <bambu-studio|orcaslicer|prusaslicer|auto>` or pass `--slicer` for one run. Linux AppImage/Flatpak OrcaSlicer installs are detected automatically (AppImage must be executable).
+
+### Strength is the user's choice
+
+The use case suggests walls and infill; the user may choose `light`, `normal` or `strong` instead (`strength` in the brief). To let them choose with real numbers, slice all three and show the table:
+
+```bash
+<venv>/bin/3dps strength <file> --brief brief.json
+```
+
+It writes no files. Offer it when the part is heavier or slower than the user expected, or when they call it overkill. A choice below the use-case preset gives the warning `STR-001`: mention it once with a simple load test, then respect it.
 
 ## 3. Understand the verdict
 

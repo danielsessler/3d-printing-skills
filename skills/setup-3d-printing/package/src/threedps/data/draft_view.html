@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+body { margin: 0; font: 14px/1.4 var(--font-sans, system-ui, sans-serif); background: var(--background, #fff); color: var(--foreground, #171717); }
+.head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
+.head span, .hint { color: var(--muted-foreground, #666); font-size: 12px; }
+canvas { display: block; width: 100%; height: 460px; touch-action: none; cursor: grab; background: var(--muted, #f4f5f7); border-radius: var(--radius, 8px); }
+.bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 8px 0 4px; }
+.bar div { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; padding: 4px 10px; border: 1px solid var(--border, #d4d4d4); border-radius: 6px; background: var(--card, #fff); color: inherit; cursor: pointer; }
+button:hover { background: var(--accent, #eee); color: var(--accent-foreground, #171717); }
+label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+label i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+</style>
+</head>
+<body>
+<div class="head"><strong>__TITLE__</strong><span>__NOTICE__</span></div>
+<canvas id="view" aria-label="3D view of the draft"></canvas>
+<div class="bar"><div id="turns"></div><div id="shown"></div></div>
+<div class="hint">Drag to turn. Use + and − to zoom.</div>
+<script>
+const scene = __SCENE__;
+const canvas = document.getElementById('view');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: true });
+if (!gl) document.querySelector('.hint').textContent = 'This browser cannot show 3D. Use the draft picture instead.';
+else start();
+
+function start() {
+  const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0)).buffer;
+  const shader = (type, source) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, source);
+    gl.compileShader(s);
+    return s;
+  };
+  const program = gl.createProgram();
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, `#version 300 es
+    in vec3 point; uniform mat3 turn; uniform vec2 zoom; out vec3 seen; out vec3 place;
+    void main() { place = point; seen = turn * point; gl_Position = vec4(seen.xy * zoom, -seen.z * 0.25, 1.0); }`));
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float; in vec3 seen; in vec3 place; uniform vec3 color; uniform bool line;
+    uniform bool cutting; uniform int axis; uniform float keep; uniform float at; out vec4 result;
+    void main() {
+      if (cutting && (place[axis] - at) * keep < 0.0) discard;
+      if (line) { result = vec4(0.16, 0.18, 0.22, 1.0); return; }
+      vec3 normal = normalize(cross(dFdx(seen), dFdy(seen)));
+      float light = 0.62 + 0.38 * max(dot(normal, normalize(vec3(0.35, 0.6, 0.75))), 0.0);
+      result = vec4(color * light * (cutting && !gl_FrontFacing ? 0.7 : 1.0), 1.0);
+    }`));
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  const at = (name) => gl.getUniformLocation(program, name);
+  const spot = gl.getAttribLocation(program, 'point');
+
+  const items = scene.items.map((item) => {
+    const fill = (target, data) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(target, b);
+      gl.bufferData(target, data, gl.STATIC_DRAW);
+      return b;
+    };
+    const buffer = (list) => {
+      const array = gl.createVertexArray();
+      gl.bindVertexArray(array);
+      fill(gl.ARRAY_BUFFER, bytes(item.points));
+      gl.enableVertexAttribArray(spot);
+      gl.vertexAttribPointer(spot, 3, gl.SHORT, true, 0, 0);
+      const data = bytes(list);
+      fill(gl.ELEMENT_ARRAY_BUFFER, data);
+      return { array, count: data.byteLength / 2 };
+    };
+    return { ...item, shown: true, faces: buffer(item.faces), edges: buffer(item.edges) };
+  });
+
+  let { yaw, pitch } = scene, zoom = 1, cutting = false;
+  function draw() {
+    const ratio = window.devicePixelRatio || 1;
+    canvas.width = canvas.clientWidth * ratio;
+    canvas.height = canvas.clientHeight * ratio;
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1, 2);
+    const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
+    // Columns: where the x, y and z axes of the model end up on screen.
+    gl.uniformMatrix3fv(at('turn'), false, [-sy, -cy * sp, cy * cp, cy, -sy * sp, sy * cp, 0, cp, sp]);
+    const fit = (0.94 * zoom) / scene.radius, aspect = canvas.width / canvas.height;
+    gl.uniform2f(at('zoom'), aspect > 1 ? fit / aspect : fit, aspect > 1 ? fit : fit * aspect);
+    gl.uniform1i(at('cutting'), cutting);
+    if (scene.cut) {
+      gl.uniform1i(at('axis'), scene.cut.axis);
+      gl.uniform1f(at('keep'), scene.cut.keep);
+      gl.uniform1f(at('at'), scene.cut.at);
+    }
+    for (const item of items) {
+      if (!item.shown) continue;
+      gl.uniform3fv(at('color'), item.color);
+      for (const [mode, part, line] of [[gl.TRIANGLES, item.faces, false], [gl.LINES, item.edges, true]]) {
+        gl.uniform1i(at('line'), line);
+        gl.bindVertexArray(part.array);
+        gl.drawElements(mode, part.count, gl.UNSIGNED_SHORT, 0);
+      }
+    }
+  }
+
+  const button = (text, action) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.onclick = () => { action(); draw(); };
+    document.getElementById('turns').append(b);
+  };
+  const front = Math.round(scene.yaw / (Math.PI / 2) - 0.4) * (Math.PI / 2);
+  button('Start', () => { yaw = scene.yaw; pitch = scene.pitch; zoom = 1; });
+  button('Back', () => { yaw = scene.yaw + Math.PI; pitch = scene.pitch; });
+  button('Top', () => { yaw = front; pitch = Math.PI / 2; });
+  button('Below', () => { yaw = scene.yaw; pitch = -scene.pitch; });
+  button('+', () => { zoom = Math.min(zoom * 1.25, 12); });
+  button('−', () => { zoom = Math.max(zoom / 1.25, 0.4); });
+
+  const toggle = (name, color, on, change) => {
+    const label = document.createElement('label'), box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = on;
+    box.onchange = () => { change(box.checked); draw(); };
+    label.append(box);
+    if (color) {
+      const dot = document.createElement('i');
+      dot.style.background = `rgb(${color.map((c) => c * 255).join(',')})`;
+      label.append(dot);
+    }
+    label.append(name);
+    document.getElementById('shown').append(label);
+  };
+  for (const item of items) toggle(item.name, item.color, true, (on) => { item.shown = on; });
+  if (scene.cut) toggle('Cut open', null, false, (on) => { cutting = on; });
+
+  let last = null;
+  canvas.onpointerdown = (e) => { last = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointerup = canvas.onpointercancel = () => { last = null; };
+  canvas.onpointermove = (e) => {
+    if (!last) return;
+    yaw -= (e.clientX - last[0]) * 0.008;
+    pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch + (e.clientY - last[1]) * 0.008));
+    last = [e.clientX, e.clientY];
+    draw();
+  };
+  new ResizeObserver(draw).observe(canvas);
+}
+</script>
+</body>
+</html>

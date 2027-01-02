@@ -20,16 +20,16 @@ Environment variable names must start with a letter (shell limitation), hence `T
   "schema_version": 1,
   "printer": {
     "name": "<printer model>",
-    "bed_mm": [256.0, 256.0, 250.0],
+    "bed_mm": [220.0, 220.0, 250.0],
     "nozzle_mm": 0.4,
     "enclosed": null,
     "calibrated": false
   },
   "slicer": {
-    "backend": "bambu-studio",
-    "path": "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio",
-    "version": "02.09.02.65",
-    "profile_roots": ["/Applications/BambuStudio.app/Contents/Resources/profiles", "..."],
+    "backend": "<bambu-studio | orcaslicer | prusaslicer>",
+    "path": "<path to the slicer program>",
+    "version": "<slicer version>",
+    "profile_roots": ["<slicer profile folder>", "..."],
     "presets": {
       "machine": "<machine preset name>",
       "process": "<process preset name>",
@@ -39,7 +39,7 @@ Environment variable names must start with a letter (shell limitation), hence `T
       "pla": "<pla preset name>",
       "petg": "<petg preset name>"
     },
-    "bed_type": "Textured PEI Plate",
+    "bed_type": "<build plate name in the slicer>",
     "command_prefix": []
   },
   "materials_available": ["abs", "asa", "pa", "pc", "petg", "pla", "tpu"],

@@ -24,6 +24,23 @@ if __name__ == "__main__":
 
 Run `<venv>/bin/python part.py`, then `<venv>/bin/3dps verify part.stl --brief brief.json`.
 
+## Ideas and drafts
+
+`threedps.draft` draws build123d solids, trimesh meshes or model files directly, so rough ideas need no export.
+
+| Call | Writes |
+| --- | --- |
+| `draw_ideas(folder, [Idea(name, part, note="", around={}), ...], title, front="-y", below=False)` | `ideas.jpg`: 2 to 4 ideas side by side at one scale, alone and in use |
+| `draw_draft(folder, part, title, around={}, cut=("x", 20), marks=[...], front="-y", below=False, view_3d=True)` | `draft.jpg` and `draft.html` (3D view) |
+| `Mark(start, end, text="", guess=False, in_use=False)` | A measured line; the length is added for you, and guesses are red. `in_use=True` draws it in the "in use" picture |
+
+Both functions return the paths they wrote. `Rot(90, 0, 0) * shape` from build123d turns a shape, for example to lay a cylinder on its side.
+
+- `around` maps names to rough stand-ins for what the part is used with: a cylinder for a bottle, a box for a wall or table. Place them where they really sit; they are never printed.
+- `front` is the side the user looks at: `-y`, `+y`, `-x` or `+x`. A wall holder with the wall at Y=0 has its front at `+y`.
+- `below=True` looks up from underneath, for parts under a desk, shelf or ceiling.
+- `cut` slices everything open at that position. Choose the spot that decides whether the part works. Marks appear in the cut, otherwise in the first view, so give them the same position along that axis.
+
 ## Helper reference
 
 | Helper | Effect |
