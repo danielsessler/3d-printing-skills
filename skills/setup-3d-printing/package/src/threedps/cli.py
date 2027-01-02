@@ -6,6 +6,7 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -152,6 +153,7 @@ def _cmd_setup(args: argparse.Namespace) -> int:
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
+    from .paths import load_config
     from .setup_logic import doctor
 
     data = doctor(require=args.require)
@@ -163,6 +165,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             f"sliced-ready: {data.get('sliced_ready', data['fully_configured'])} · "
             f"fully configured: {data['fully_configured']}"
         )
+        printer = load_config()["printer"]
+        bed = " × ".join(f"{v:g}" for v in printer["bed_mm"])
+        print(f"Printer: {printer['name'] or 'not set, assuming'} · bed {bed} mm · nozzle {printer['nozzle_mm']:g} mm")
         for c in data["checks"]:
             status = "OK  " if c["ok"] else "NEED"
             print(f"[{status}] {c['name']}: {c['detail']}")
@@ -347,9 +352,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     from .verify import verify_model
 
     config = pths.load_config()
+    # The same file given twice is a piece that is printed twice.
+    copies = Counter(str(Path(name).resolve()) for name in args.file)
     several = len(args.file) > 1
     jobs: list[tuple[Path, Path, dict[str, Any], bool]] = []
-    for name in args.file:
+    for name in dict.fromkeys(copies):
         file_path = Path(name)
         if not file_path.is_file():
             print(f"error: model file not found: {file_path}", file=sys.stderr)
@@ -384,7 +391,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             save_brief(brief, out_dir / "brief.json")
         if several:
             # The budget and the one coupon belong to the whole job, not to each piece.
-            brief = {**brief, **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "coupon_requested": brief["coupon_requested"] and index == 0}
+            brief = {**brief, "quantity": brief["quantity"] * copies[str(model)], **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "coupon_requested": brief["coupon_requested"] and index == 0}
         try:
             reports.append(
                 verify_model(
@@ -409,7 +416,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     else:
         texts = [render_summary(report, verbose=args.verbose) for report in reports]
         if combined:
-            texts.append(render_combined(combined))
+            texts.insert(0, render_combined(combined))
         print("\n\n".join(texts))
     verdict = combined["verdict"] if combined else reports[0]["verdict"]
     if verdict.startswith("FAIL"):
@@ -421,22 +428,27 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 def _cmd_strength(args: argparse.Namespace) -> int:
     from . import paths as pths
-    from .strength import compare_strengths, render_strengths
+    from .strength import add_strengths, compare_strengths, render_strengths
 
-    model = Path(args.file).resolve()
-    if not model.is_file():
-        print(f"error: model file not found: {model}", file=sys.stderr)
-        return 2
+    copies = Counter(Path(name).resolve() for name in args.file)
+    for model in copies:
+        if not model.is_file():
+            print(f"error: model file not found: {model}", file=sys.stderr)
+            return 2
     try:
-        brief, _ = _load_verify_brief(args, model, pths.default_output_dir(model))
-        result = compare_strengths(
-            model,
-            brief,
-            pths.load_config(),
-            slice_enabled=not args.no_slice,
-            slicer_backend=args.slicer,
-            timeout=args.timeout,
-        )
+        results = []
+        for model, count in copies.items():
+            brief, _ = _load_verify_brief(args, model, pths.default_output_dir(model))
+            result = compare_strengths(
+                model,
+                brief,
+                pths.load_config(),
+                slice_enabled=not args.no_slice and all(r["basis"] == "sliced" for r, _ in results),
+                slicer_backend=args.slicer,
+                timeout=args.timeout,
+            )
+            results.append((result, count))
+        result = add_strengths(results)
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -504,6 +516,8 @@ def _cmd_preview(args: argparse.Namespace) -> int:
         print(f"{NOTICE}: {result['jpg']}")
         if result.get("html"):
             print(f"3D view: {result['html']}")
+        for warning in result["warnings"]:
+            print(f"Check: {warning}")
     return 0
 
 
@@ -764,7 +778,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_init_job)
 
     p = sub.add_parser("verify", help="Verify printability: static checks, use-case rules, optional slicing.")
-    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces of a split part to check their combined budget")
+    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces of a split part to check them together, and a piece twice when it is printed twice")
     p.add_argument("--brief", help="print-brief.json path")
     p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, git-ignored)")
     p.add_argument("--preview", action=argparse.BooleanOptionalAction, default=False, help="Also write preview.svg")
@@ -781,7 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=_cmd_verify)
 
     p = sub.add_parser("strength", help="Slice the part at light, normal and strong and compare grams and time.")
-    p.add_argument("file", help="STL, 3MF, OBJ, PLY or STEP file")
+    p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces for their sum, and a piece twice when it is printed twice")
     p.add_argument("--brief", help="print-brief.json path")
     p.add_argument("--no-slice", action="store_true", help="Rough estimates only")
     p.add_argument("--slicer", help="bambu-studio | orcaslicer | prusaslicer | auto")

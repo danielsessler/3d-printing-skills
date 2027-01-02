@@ -25,7 +25,7 @@ LOAD_DIRECTIONS = ["unknown", "xy", "z"]
 SAFETY_CATEGORIES = ["none", "food", "child", "medical", "mains", "pressure", "overhead", "safety-critical"]
 COSMETIC_LEVELS = ["low", "medium", "high"]
 EFFICIENCY_PRIORITIES = ["strength_per_gram", "balanced", "material", "time"]
-FIT_KINDS = ["press", "snug", "removable", "sliding", "rotating"]
+FIT_KINDS = ["press", "snug", "removable", "sliding", "rotating", "loose"]
 SLICER_VALUES = {
     "auto",
     "bambu",
@@ -339,8 +339,8 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             if clean.get(field) is None:
                 continue
             value = _finite_number(clean[field], f"clearances[{idx}].{field}", allow_none=False)
-            if value < 0:
-                raise BriefError(f"clearances[{idx}].{field} cannot be negative")
+            if value < 0 and str(clean.get("kind") or "").lower() != "press":
+                raise BriefError(f"clearances[{idx}].{field} can only be negative (an overlap) for a press fit")
             clean[field] = value
         clean_clearances.append(clean)
     data["clearances"] = clean_clearances

@@ -85,3 +85,24 @@ def test_strength_can_be_set_for_a_job_and_for_one_run(fixtures, tmp_path, capsy
     capsys.readouterr()
     main(["verify", str(fixtures["cube"]), "--no-slice", "--no-renders", "--strength", "strong", "--json"])
     assert json.loads(capsys.readouterr().out)["snapshot"]["settings"]["perimeters"] == 4
+
+
+def test_pieces_are_added_up_and_repeats_counted(fixtures, capsys):
+    cube, thin = str(fixtures["cube"]), str(fixtures["overhang_t"])
+
+    def grams(*files):
+        assert main(["strength", *files, "--no-slice", "--json"]) == 0
+        return [level["grams"] for level in json.loads(capsys.readouterr().out)["levels"]]
+
+    one, other = grams(cube), grams(thin)
+    assert grams(cube, thin, cube) == pytest.approx([2 * a + b for a, b in zip(one, other)])
+    main(["strength", cube, cube, "--no-slice"])
+    assert "for all 2 pieces" in capsys.readouterr().out
+
+
+def test_a_piece_printed_twice_is_verified_once(fixtures, tmp_path, capsys):
+    main(["verify", str(fixtures["cube"]), str(fixtures["cube"]), "--no-slice", "--no-renders", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert len(data["pieces"]) == 1
+    single = data["pieces"][0]["material_report"]["estimated"]
+    assert data["combined"]["total_g"] == pytest.approx(2 * single["per_unit_g"], abs=0.02)

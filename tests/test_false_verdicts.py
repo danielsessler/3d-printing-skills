@@ -425,3 +425,41 @@ def test_large_models_are_measured_quickly():
     thin = analyze_mesh(mesh)["thin_walls"]
     assert time.monotonic() - started < 15  # took over 20 s with a general ray caster
     assert thin["samples"] > 1000
+
+
+def test_narrow_groove_that_ends_between_ribs_is_a_bridge():
+    """Found with a ribbed knob: the verdict depended on how the ribs lined up with the groove."""
+    import numpy as np
+
+    from threedps.helpers import as_mesh, at, box, prism
+    from threedps.mesh import analyze_mesh
+
+    for turn in (0.0, 2.5, 5.0):
+        angles = [np.radians(5 * i + turn + side) for i in range(72) for side in (-1.25, 1.25)]
+        radii = [12.5 if i % 2 else 11.7 for i in range(72) for _ in range(2)]
+        ribbed = prism([(r * np.cos(a), r * np.sin(a)) for r, a in zip(radii, angles)], 14, axis="z")
+        facts = analyze_mesh(as_mesh(ribbed - at(box(13, 1.6, 0.8), 2, -0.8, 0)))["overhang"]
+        assert facts["area_mm2"] == 0 and len(facts["bridges"]) == 1, turn
+    # A lip without a wall on its other side still needs support.
+    lip = analyze_mesh(as_mesh(box(20, 20, 20) + at(box(30, 20, 3), 0, 0, 17)))["overhang"]
+    assert lip["area_mm2"] > 150
+
+
+def test_press_fit_may_overlap_and_loose_fit_does_not_nag(tmp_path):
+    from conftest import write_box_stl
+    from threedps.brief import BriefError, normalize_brief
+    from threedps.verify import verify_model
+
+    part = write_box_stl(tmp_path / "part.stl", 0, 0, 0, 20, 20, 20)
+
+    def fits(kind, gap):
+        brief = normalize_brief({"material": "petg", "clearances": [{"name": "x", "kind": kind, "designed_mm": gap}]})
+        report = verify_model(part, brief, {}, out_dir=tmp_path / "out", slice_enabled=False)
+        return {f["id"]: f["severity"] for f in report["findings"] if f["id"].startswith("FIT")}
+
+    assert fits("press", -0.05) == {"FIT-0-CAL": "warning"}
+    assert fits("press", -0.3) == {"FIT-0": "error"}
+    assert fits("loose", 1.5) == {}
+    assert fits("loose", 0.1) == {"FIT-0": "error"}
+    with pytest.raises(BriefError, match="press"):
+        normalize_brief({"clearances": [{"name": "x", "kind": "sliding", "designed_mm": -0.05}]})

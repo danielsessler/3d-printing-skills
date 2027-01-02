@@ -10,6 +10,19 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 - Add **fillets/ribs** at inside corners and stress risers; sharp internal corners concentrate stress. Reinforce screw bosses with ribs; avoid relying on a single perimeter around a hole.
 - Geometry rules are heuristics — structural parts need a physical load test before trusting them. Say so.
 
+## Long spans and constant load
+
+- Plastic **creeps**: under a constant load it keeps sagging for months. Expect two to four times the first deflection (heuristic; worst for PLA in warm rooms and for thin plates).
+- Estimate a beam or plate resting on both ends with the load in the middle as `F·L³ / (48·E·I)`, with `E` about 2000–3000 MPa for solid PLA, less for PETG and much less for sparse infill. Aim for well below 1 mm at first.
+- Height helps most: a rib twice as high is eight times as stiff. Use deep ribs or a folded edge along the span instead of a thicker plate, and put joints away from the middle.
+- Above roughly 200–300 mm a wooden board, metal tube or extra leg is usually lighter, stiffer and cheaper. Offer it as `bought`, and say honestly what an all-printed version costs.
+
+## Hanging things on a wall
+
+- Ask what the wall is made of. Plasterboard needs cavity anchors rated for the load, or screws into a stud; brick and concrete need plugs. The anchor, not the print, is often the weakest point.
+- Use at least two screws, with one near the top: a weight that sits far from the wall pulls on the upper screws with about `weight × distance from wall ÷ height between the upper screw and the lower edge`.
+- Give screw heads a flat seat with at least 4 mm of material under them, and leave room for the screwdriver.
+
 ## Supports and overhangs
 
 - Overhang angle is measured from vertical: 0° = vertical wall, 45° = typical safe limit, 90° = horizontal ceiling. Default limits: ~45° (PETG/ASA/ABS/TPU), ~50° (PLA); use calibrated `max_overhang_deg` if present.
@@ -18,6 +31,7 @@ Use-case presets set the floors; these are the reasons and practical techniques.
   - add **chamfers** (45° underside) or a **teardrop profile** for horizontal holes (`teardrop_hole` helper; roof on +Z);
   - split along a hidden plane and glue/screw/join (design alignment features, e.g. pins/pockets with 0.2–0.3 mm clearance);
   - redesign cantilevers as sloped/arched forms (≤45°) or add gussets.
+- **Engraved lines and text on the bed side**: keep grooves narrower than about 2 mm or give them a V shape; digits smaller than about 6 mm turn into thin specks, so use notches or dots instead.
 - **Bridges** (horizontal spans between two supports) can print without support for short spans (~10–20 mm depending on cooling/material); keep spans short, add a mid-support feature, or allow supports. Long ceilings sag.
 - Overhangs start at the first layer above the bed; a small 45° chamfer on the bottom edge also helps first-layer elephants-foot and removal.
 
@@ -61,12 +75,14 @@ When the user asks for minimum material, try **cellular cut-outs** in wide, thin
 - Holes near the bed print slightly small/oval; add a small chamfer/counterbore. Vertical holes print roundest; horizontal holes in FDM sag/ovalise — use teardrops or print vertical where precision matters.
 - For FDM, hole diameters tend to come out undersized by ~0.1–0.4 mm depending on printer/material; calibrate with the coupon.
 - Per-side clearance defaults (heuristic, desktop FDM, 0.4 mm nozzle):
-  - press: 0–0.05
+  - press: −0.10–0.05 (negative = the part overlaps and is squeezed in)
   - snug: 0.05–0.15
   - removable: 0.15–0.30
   - sliding: 0.20–0.40
   - rotating: 0.25–0.50
+  - loose: 0.40 and more, for things dropped in with play on purpose
 - Standard clearance holes: M3 → 3.4 mm, M4 → 4.5 mm, M5 → 5.5 mm (nominal + ~0.4 mm). Heat-set inserts need the insert datasheet hole; bearings/magnets need their own pockets.
+- **Shafts for knobs and wheels**: ask for a photo of the end. Common ones are 6 mm with a flat side, 6 mm with teeth and a slit, and 6.35 mm (1/4 inch). A ruler cannot tell 6 from 6.35 mm. For teeth, use a plain round hole about 0.1–0.2 mm smaller than the tips and let them bite. Always print a test ring with several hole sizes first.
 - Declare every intended fit in `brief.clearances` with `kind` and `designed_mm` (the modelled per-side gap; add `measured_mm` after measuring a print); if you don't know the printer's real clearance, recommend a test coupon instead of guessing.
 - **Print-in-place / multiple bodies**: every body must touch the bed; leave ≥0.2–0.4 mm clearance between mating faces; declare `bodies` in the brief; verify checks clearance only if declared.
 

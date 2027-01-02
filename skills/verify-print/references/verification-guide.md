@@ -30,7 +30,7 @@ A safety gate always prevents READY and adds a `gate` finding. Unreadable files 
 - Material omitted: workshop default if it suits the part, otherwise the recommendation plus `MAT-008` warning.
 - Load: `load_direction == z` → `LOAD-001` warning (cross-layer weakness); unknown → `LOAD-002` warning + coupon; `mechanical-load` with load `none` → `LOAD-003` warning.
 - `moving_parts` without a sliding/rotating clearance → `MOVE-001` warning. `cosmetic_priority: high` with supports → `COS-001` warning.
-- Fit clearances: `brief.clearances` entries `{name, kind, designed_mm, measured_mm}` (modelled gap, caliper reading) compared against heuristic per-side ranges (press 0–0.05, snug 0.05–0.15, removable 0.15–0.30, sliding 0.20–0.40, rotating 0.25–0.50 mm) or calibrated `clearance_mm[kind] ±0.05`. Below → error; above → warning; no value → warning + coupon. A designed gap in range still warns until calibrated; designed plus measured in range counts as confirmed.
+- Fit clearances: `brief.clearances` entries `{name, kind, designed_mm, measured_mm}` (modelled gap, caliper reading) compared against heuristic per-side ranges (press −0.10–0.05, snug 0.05–0.15, removable 0.15–0.30, sliding 0.20–0.40, rotating 0.25–0.50, loose 0.40–10 mm; only press may overlap, and loose never asks for calibration) or calibrated `clearance_mm[kind] ±0.05`. Below → error; above → warning; no value → warning + coupon. A designed gap in range still warns until calibrated; designed plus measured in range counts as confirmed.
 - Bodies: `brief.bodies` declared and different from measured → error; multiple bodies undeclared → warning; intentional print-in-place should declare `bodies`.
 - Safety gate as above.
 

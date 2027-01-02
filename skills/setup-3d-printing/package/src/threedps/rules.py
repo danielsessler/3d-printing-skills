@@ -31,11 +31,14 @@ def _merge_calibration(base: dict[str, Any], extra: dict[str, Any]) -> dict[str,
 
 FIT_TOLERANCES_MM = {
     # per-side clearance ranges for desktop FDM, heuristic defaults
-    "press": (0.0, 0.05),
+    # A press fit may overlap a little, such as a toothed shaft that bites into its hole.
+    "press": (-0.10, 0.05),
     "snug": (0.05, 0.15),
     "removable": (0.15, 0.30),
     "sliding": (0.20, 0.40),
     "rotating": (0.25, 0.50),
+    # Things dropped in with play on purpose, such as a bottle in a cup.
+    "loose": (0.40, 10.0),
 }
 
 SAFETY_TEXT = {
@@ -142,7 +145,7 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
         calibrated = isinstance(cal_clear.get(kind), (int, float)) and not confirmed
         if calibrated:
             target = float(cal_clear[kind])
-            low, high = max(0.0, target - 0.05), target + 0.05
+            low, high = max(-0.10 if kind == "press" else 0.0, target - 0.05), target + 0.05
         if value < low - 1e-9:
             _finding(
                 findings,
@@ -160,9 +163,9 @@ def _fit_findings(brief: dict[str, Any], config_cal: dict[str, Any], findings: l
                 severity="warning",
                 category="fits",
                 message=f"{name}: {label} per-side clearance {value:.2f} mm is looser than the {kind} range ({low:.2f}–{high:.2f} mm).",
-                fix=f"Tighten to about {low:.2f}–{high:.2f} mm per side if the fit matters.",
+                fix=f"Tighten to about {low:.2f}–{high:.2f} mm per side if the fit matters, or declare it as loose if the play is intended.",
             )
-        elif not calibrated and not confirmed:
+        elif not calibrated and not confirmed and kind != "loose":
             _finding(
                 findings,
                 fid=f"FIT-{idx}-CAL",
@@ -706,10 +709,10 @@ def evaluate(
         )
         coupon_recommended = True
     if isinstance(min_mm, (int, float)):
-        frac = max(
-            float(thin.get("thin_fraction") or 0.0),
-            float(thin.get("thin_area_fraction") or 0.0),
-        )
+        frac = float(thin.get("thin_area_fraction") or 0.0)
+        # Engraved text or sharp ribs have many tiny faces: they count by area, not by number.
+        if float(thin.get("thin_area_mm2") or 0.0) >= 10.0:
+            frac = max(frac, float(thin.get("thin_fraction") or 0.0))
         if min_mm < printable_min and frac > 0.01:
             _finding(
                 findings,

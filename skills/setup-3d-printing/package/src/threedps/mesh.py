@@ -185,7 +185,16 @@ def _bridge_span(triangles: np.ndarray, areas: np.ndarray, edges: np.ndarray, su
         best = np.where(ok, np.minimum(best, length), best)
     bridged = np.isfinite(best)
     # A few points beside a corner or facet may miss; they do not make a cantilever.
-    return float(best[bridged].max()) if bridged.mean() >= 0.95 else None
+    if bridged.mean() >= 0.95:
+        return float(best[bridged].max())
+    # Nor does the ragged open end of a narrow groove, which lies right beside its walls.
+    if bridged.mean() < 0.6:
+        return None
+    rest, a, run = points[~bridged], start[supported], step[supported]
+    t = ((rest[:, None] - a[None]) * run[None]).sum(axis=2) / np.maximum((run**2).sum(axis=1), 1e-12)
+    nearest = a[None] + np.clip(t, 0, 1)[:, :, None] * run[None]
+    close = np.linalg.norm(rest[:, None] - nearest, axis=2).min(axis=1) <= 1.5
+    return float(best[bridged].max()) if close.all() else None
 
 
 def _classify_bridges(mesh, verts: np.ndarray, normals: np.ndarray, faces: np.ndarray, horizontal: np.ndarray) -> tuple[set[int], list[dict[str, Any]]]:

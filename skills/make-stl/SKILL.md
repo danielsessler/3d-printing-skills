@@ -33,14 +33,14 @@ If a small change turns out to need anything from a higher row, stop and use tha
 ### Ask before assuming
 
 - Ask about every guess that changes the **shape, fit or strength**: sizes you could not look up, which side faces the user, left or right, how the part is held, what it has to carry. List all other guesses in one short line.
-- Ask at most 3 questions at a time, each with a recommended default, besides "which one?" or "OK to build?". Use your question tool when you have one. If a question stays unanswered, go on with the default and keep it marked as a guess.
+- Ask at most 3 questions at a time, each with a recommended default, besides "which one?" or "OK to build?". Bundle what one answer settles: a product name or one photo with a ruler replaces several measurements. Use your question tool when you have one. If a question stays unanswered, go on with the default and keep it marked as a guess.
 - Ask **about what is in the picture**, never just "approve?". Good questions: "Is the opening on the correct side?", "Is this height right, or is half enough?", "Can you still reach it with gloves?"
 - If the user says "just assume", go ahead, mark those sizes as guesses in the picture.
 - Say which size to measure first: the one that decides whether the part works.
 
 ### Showing pictures
 
-Put every picture **in the chat**: inline if your interface can display images or HTML, otherwise open the file for the user (`open`, `xdg-open` or `start`). A file path alone does not count as showing it; if nothing else is possible, give the path and say so. Look at each picture yourself first: wrong side, floating pieces and mirrored shapes are obvious there.
+Put every picture **in the chat**: inline if your interface can display images or HTML, otherwise open the file for the user (`open`, `xdg-open` or `start`). A file path alone does not count as showing it; if nothing else is possible, give the path and say so. Look at each picture yourself first: wrong side, floating pieces and mirrored shapes are obvious there. Always show the **whole part** first; a cut view is an extra, and many people cannot read one on its own.
 
 ## Preconditions
 
@@ -53,40 +53,50 @@ Use the shared environment created by `setup-3d-printing` (default `~/.local/sha
 If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
 
 If the Python environment is missing, run the `setup-3d-printing` workflow first (it asks before system installs). A configured slicer is **not** required to design/export or statically verify — `doctor` separates engine health (`ok`) from `sliced_ready`; static verification reaches `PASS (static)`, while `READY (sliced)` needs a configured slicer (ask before installing one; never install another slicer while one exists).
+`doctor` also shows the printer and its bed size. Leave its other open points (`[NEED]`) until they matter: ask for printer and material with the draft, and treat an improvement mode that is not chosen as `ask`. If someone else prints the part, plan for a 0.4 mm nozzle and a 220 mm bed, say so, and hand over the STL with the recommended settings.
+
 Inside generated scripts the helper library is importable as `threedps.helpers` (run the script with `<venv>/bin/python`).
 
 ## 1. Intake — build a print brief
 
-Reuse anything the user already said, and look up sizes of known products yourself. Sketch the ideas in your **first reply** whenever you can, and ask your questions below the picture. Ask first only when you could not even sketch without the answer, such as what the part is for. Leave everything else for the draft. Fill other gaps with defaults and list them in `brief.assumptions`.
+Reuse anything the user already said, and look up sizes of known products yourself. For an unnamed product draw a typical one, say so, and ask for the model. Sketch the ideas in your **first reply** whenever you can, and ask your questions below the picture. Ask first only when you could not even sketch without the answer, such as what the part is for. With the ideas, ask only what decides between them or changes the overall size; leave everything else for the draft. Fill other gaps with defaults and list them in `brief.assumptions`.
 
-If exact sizes are missing, ask for a photo taken straight on with a ruler beside the object, which most people find easier than calipers.
+If exact sizes are missing, ask for a photo taken straight on with a ruler beside the object, which most people find easier than calipers. Ask for the outline too: "9 cm wide" can be round or square. Published sizes are outer sizes; the one that decides the fit, such as the thickness of a grip, usually has to be measured.
 
 What the brief needs by the time you build (fields of `brief.json`):
 - **What is it for?** → `use_case`: `decorative`, `household`, `dirty-workshop` (rough, grimy, knocked-about workshop use → must be sturdy), `outdoor`, `mechanical-load`, `flexible`, `food-contact`, `child-toy`. Aliases like `dirty`, `rough`, `toy`, `flex` are accepted.
-- **Where/how long does it live?** → `environment` (`indoor`, `outdoor`, `wet`, `chemical`, `dishwasher`, `hot`) and `max_service_temp_c` if known.
+- **Where/how long does it live?** → `environment` (`indoor`, `outdoor`, `wet`, `chemical`, `dishwasher`, `hot`) and `max_service_temp_c` if known. Before choosing PLA, ask whether it gets hot there: a sunny window, a car or a garage roof can pass 50 °C.
 - **How strong?** → Choose the use case by what the part really carries. An everyday indoor holder, hook or organizer is `household`, **also when it hangs on a wall and holds something light, up to about a kilogram**. Keep `mechanical-load` for brackets, clamps, levers and parts that carry several kilograms or work against force. Parts that do the same job get the same use case. `strength` (`light`, `normal`, `strong`) is the user's own choice and replaces the walls and infill of the use case; leave it `null` until they choose (see Verify).
-- **What forces/abuse?** → `load` (`none`, `light`, `static`, `dynamic`, `impact`) and `load_direction` (`xy`, `z`, `unknown`, relative to the print layers, not to how the part is used); mention dirty/rough use. `mechanical-load` parts stay at CAUTION until load and direction are declared.
-- **Dimensions, fits, assembly?** → exact sizes, `size_mm` (approved outer size `[x, y, z]`, in any order; verify fails on a mismatch, which catches wrong units; leave it out when one brief covers several pieces), `clearances` (e.g. `[{"name":"lid","kind":"snug","designed_mm":0.15}]`: `designed_mm` is the per-side gap in the model, `measured_mm` only a caliper reading of a printed part), `moving_parts` (each needs a `sliding` or `rotating` clearance), `bodies` (if print-in-place/multi-body is intended), `quantity`.
+- **What forces/abuse?** → `load` (`none`, `light`, `static`, `dynamic`, `impact`) and `load_direction` (`xy`, `z`, `unknown`, relative to the print layers, not to how the part is used; `z` as soon as one important pull goes across them); mention dirty/rough use. `mechanical-load` parts stay at CAUTION until load and direction are declared.
+- **Dimensions, fits, assembly?** → exact sizes, `size_mm` (approved outer size `[x, y, z]`, in any order; verify fails on a mismatch, which catches wrong units; leave it out when one brief covers several pieces), `clearances` (e.g. `[{"name":"lid","kind":"snug","designed_mm":0.15}]`: `designed_mm` is the per-side gap in the model, `measured_mm` only a caliper reading of a printed part), `moving_parts` (each needs a `sliding` or `rotating` clearance; a thing that is simply dropped in with play is `loose`; ordinary screw holes are not fits, so leave them out), `bodies` (if print-in-place/multi-body is intended), `quantity`.
 - **Printer/nozzle/material?** → `printer`, `nozzle_mm`, `layer_height_mm`, `material`. If it is omitted, the workshop default is used when it suits the use case and environment; otherwise verify checks with the recommended material and warns (`MAT-008`), so tell the user and set `material` once they decide. Use `3dps presets --json` for the material/use-case table; if the user has no preference, recommend from the use-case preset.
 - **Supports OK?** → `supports_allowed` (default false; avoid supports by design).
 - **Visible faces?** → `cosmetic_priority` (`low`, `medium`, `high`); `high` warns when supports would mark the part.
 - **Material/time/cost budget?** → `max_material_g`, `max_time_min`, `max_cost` (also set `material_cost_per_g` or config `defaults.price_per_g`, otherwise cost budget is unverified/CAUTION), `efficiency_priority` (`strength_per_gram`, `balanced`, `material`, `time`), `coupon_requested` (coupon material/time counts toward the job budget; sliced actual when a slicer is available).
 - **Minimum material / cut-outs?** Ask when the user wants to save material or the part has wide, thin plates: *"Do you want minimum material? If yes, what cut-out shape should I use: organic (Voronoi), hexagonal, circle, or square?"* Set `minimize_material: true` and `cutout_shape` (default recommendation: `organic` Voronoi-style; aliases like `hexagonal`/`voronoi` are accepted and normalized). If no, leave `minimize_material: false`. Say up front that cut-outs mainly help wide, thin plates: a thick part is already mostly sparse infill inside, so cut-outs there use more plastic. Keep a **stability bias** (sturdier rather than barely strong) and the use-case strength floors.
-- **Safety category?** → `safety_category` (`none`, `food`, `child`, `medical`, `mains`, `pressure`, `overhead`, `safety-critical`). If non-none or a gated use case, tell the user clearly that the print cannot be certified and required testing/professional input.
+- **Both rough and heavy?** When two use cases fit, take the one with the higher walls and infill, and the material of the rougher one.
+- **Safety category?** → `safety_category` (`none`, `food`, `child`, `medical`, `mains`, `pressure`, `overhead`, `safety-critical`). If non-none or a gated use case, tell the user clearly that the print cannot be certified and required testing/professional input. Use `overhead` for anything heavy above people, and `child` for things made for children and for closures that must keep them away from something dangerous; say with the ideas that a printed lid is not a tested child lock.
 
 ## 2. Ideas — the user picks
 
 Do not fall in love with the first solution. Before detailing anything, sketch **up to four clearly different solutions** and show them in one picture.
 
+- **Compare the size with the print bed first** (`doctor` shows it). If the part is bigger, every idea must show how it is split or what is bought instead.
 - **Different principle, not different decoration.** Vary how it holds (cup, cradle, clip, hang, magnet, strap), how it mounts, which way the object sits, one piece or several, or whether a bought part does the hard work. Include the simplest thing that could work and, if you have one, an unusual idea.
 - **Four is the limit, not a target.** Show two or three when that is all that is worth comparing. Never pad with weak variants. When the solution is clear, or you cannot think of a real alternative, say so in one line and go straight to the draft.
 - **Keep them small and rough**: a few boxes and cylinders each, minutes of work. No fillets, hooks in detail, tolerances or checks.
+- **Ask of each idea: does it really do what the user wanted**, also when it is tipped, dropped or used wrongly? A sketch that fails at that is not an option.
+- **For something decorative the shape is the idea**, so give it more time: look for a story, a pattern from nature or an effect with light, and vary that. `vase` draws free-form bodies. Pass the `color` the user wants.
 - **Show them in use**: add simple stand-ins for the object and what the part is attached to. If a desk, shelf or ceiling would hide the part, use `below=True` or draw only a piece of it.
+- **Things to buy** that belong to the solution (a board, a tube, a hook) go into `bought`, so they are not mistaken for printed parts or background. If a cheap ready-made product solves the whole problem, say so in one line.
+- **Several printed pieces** are a mapping such as `{"box": box_shape, "lid": lid}`: each gets its own shade and name. Draw a lid or door open when it matters.
+- **Ideas that differ on the inside** get a `cut=("x", 0)` as well; the whole part stays visible above it.
 - One line each: the main advantage and the main drawback. Say which one you would pick and why.
 - **Only the look is open** ("it looks boring")? Draw the looks side by side on the real part in the same way. If the user sends a link or photo, use it for one of them.
 
 ```python
 # print-jobs/<slug>/draft/ideas.py, run with <venv>/bin/python
+from pathlib import Path
 from build123d import Rot
 from threedps.draft import Idea, draw_ideas
 from threedps.helpers import *
@@ -97,14 +107,16 @@ cup = at(tube(76, 70, 50) + cylinder(76, 3), 0, 40, 0) + at(box(50, 5, 70), -25,
 block = at(box(80, 5, 70), -40, 0, 0) + at(box(80, 76, 36), -40, 0, 0)
 cradle = block - at(Rot(0, 90, 0) * cylinder(70, 200), -100, 40, 42)    # Rot turns a shape
 
-print(draw_ideas("print-jobs/<slug>/draft/3dps-output", [
+print(draw_ideas(Path(__file__).parent / "3dps-output", [
     Idea("Upright cup", cup, "Easy to grab. Needs room above.", {"bottle": at(bottle, 0, 40, 3), "wall": wall}),
     Idea("Lying cradle", cradle, "Fits low shelves. The bottle can roll out.",
          {"bottle": at(Rot(0, 90, 0) * bottle, -100, 40, 42), "wall": wall}),
 ], title="Bottle holder: which direction?", front="+y"))
 ```
 
-It writes `ideas.jpg`. `front` is the side the user looks at. Ask the user to pick one, mix several, or reject them all. If they reject them, ask what bothers them and draw new ones.
+It writes `ideas.jpg`. `front` is the side the user looks at. Fix every entry in `warnings`: it means things are drawn inside each other, which the picture hides. Ask the user to pick one, mix several, or reject them all. If they reject them, ask what bothers them and draw new ones.
+
+**No clear pick, but the answer leaves one idea?** ("No screws, and the pin has teeth.") Say which one it is and go on to the draft; the user still approves that.
 
 **"B, but…" is a pick with a condition.** Check first whether changing sizes can meet the condition at all. If not, say so and offer what does, such as another position, or go back to the ideas.
 
@@ -126,6 +138,7 @@ Draw the picked idea with its real sizes, **in the position it is used**, then s
 
 ```python
 # print-jobs/<slug>/draft/draft.py
+from pathlib import Path
 from threedps.draft import Mark, draw_draft
 from threedps.helpers import *
 
@@ -133,7 +146,7 @@ wall, bottle = at(box(160, 5, 220), -80, -5, -30), at(cylinder(65, 200), 0, 40, 
 part = at(tube(76, 70, 50) + cylinder(76, 3), 0, 40, 0) + at(box(50, 5, 70), -25, 0, 0)
 
 print(draw_draft(
-    "print-jobs/<slug>/draft/3dps-output", part,
+    Path(__file__).parent / "3dps-output", part,
     title="Bottle holder", front="+y",
     around={"bottle": bottle, "wall": wall},
     cut=("x", 0),                                 # through the spot that decides whether it works
@@ -146,14 +159,21 @@ print(draw_draft(
 ```
 
 - It writes `draft.jpg` (in use, cut open, four sides) and `draft.html`, a 3D view to turn, take apart and cut open, which needs no internet. Show both. For existing model files use `<venv>/bin/3dps preview draft.stl --with bottle=bottle.stl --cut x=20 --front +y`; with two to four files it compares them side by side, for example now and new.
-- **Cut through the critical spot**: the hook in its slot, the clip on its rail, the screw in its hole. Check there that the part goes in, holds and comes out again.
+- **Cut through the critical spot**: the hook in its slot, the clip on its rail, the screw in its hole. Check there that the part goes in, holds and comes out again. If the user does not want cut views, leave it out of their picture, but still draw and check it for yourself. `warnings` must be empty here too.
 - **Mark the sizes that matter**, above all the one the user worried about. Set `in_use=True` when it reaches beyond the part, such as how far everything hangs down. Set `guess=True` on every size of the **user's things or surroundings** that you assumed; these appear in red. Your own design choices are not guesses.
-- Include everything that shapes the part: real proportions, number of hooks or screws, direction, height. Leave out fine details, cut-outs and checks. Do not verify, slice, or report a verdict, grams or print time; it stays labelled **DRAFT — NOT VERIFIED**.
-- Before sending, question the draft the way the user will: Is anything taller, thicker or wider than it needs to be? Is it stable with the real object in it? Is left and right correct as seen from the front? Can it be printed and used without fiddling?
+- Include everything that shapes the part: real proportions, number of hooks or screws, direction, height. Leave out fine details and cut-outs, unless they are what the user is deciding on. Do not report a verdict, grams or print time; it stays labelled **DRAFT — NOT VERIFIED**. If the user set a limit ("not two spools"), give a rough upper bound and call it that.
+- **Doubts about thin, steep or open shapes?** Check them for yourself on a scratch export in `draft/` with `3dps verify --no-slice`, before the user approves something that cannot be printed. The same goes for things that roll, slide or tip: work it out, and call the result a calculation.
+- Before sending, question the draft the way the user will: Is anything taller, thicker or wider than it needs to be? Is it stable with the real object in it, and where is the weight? Is there room for a hand? Is left and right correct as seen from the front? Can it be printed and used without fiddling?
+
+**Write the shape as a `build()` function with named sizes.** After approval it moves into `part.py` and `draft.py` imports it from there, so that the picture and the print stay the same thing.
+
+**When one fit decides everything** and the size is uncertain (a shaft, a rail, a snap), say in the draft that a small test piece with several sizes comes first, and build it together with the part.
 
 **Short spec**, five to ten lines: what it does, outer size, fits, material, and what "done" means (for example the `3dps verify` result and a fit test). Mention use case, supports, quantity and budget only when they differ from one everyday part without supports. Put other assumptions in one line. Mention minimum material only when the part has wide, thin plates. State safety limits for a gated use. Then ask your questions about the guesses and say that an OK starts the final build.
 
 If the user asks for changes, update the draft and show it again. **Do not write the final `part.py` or `part.stl` until the user approves the draft.**
+
+**Answers that come with the OK** (a size, a material, "no side slots") go straight into the final build, without another round, as long as the look and the function stay. A material the user asks for is approved by asking; say what it changes, and refuse only what the checks fail.
 
 ## 5. Design the final part
 
@@ -172,7 +192,7 @@ Rules of thumb (details and numbers in `references/design-rules.md` and `referen
 - **If `minimize_material` is true**: once the solid part is right, try symmetric cut-outs on wide, thin sections with `3dps lighten` (or `lighten_stl` in `part.py`) and the user's `cutout_shape`. Read "Geometric lightweighting" in `references/design-rules.md` first. In short: keep them out of load paths, holes, fits and visible faces; verify both the solid and the lightened part; keep the lightened one only if it really saves plastic or time without a worse verdict. `skeleton` is a heuristic rib network, not FEA, so loaded parts need a physical load test.
 - **High-risk uses** (food, child, medical, mains, pressure, overhead, safety-critical): still model/verify geometry if asked, but do not claim safety; state certification limits. The safety gate is a ceiling that caps the verdict at CAUTION, never a passing grade.
 
-Useful helpers (from `threedps.helpers`): `box`, `cylinder`, `tube`, `hole`, `clearance_hole`, `teardrop_hole`, `tray`, `tray_lid`, `bracket_plate`, `l_bracket`, `at`, `seat`, `bounding_box_mm`, `export_part`, `check_export`. See `references/build123d-cookbook.md`.
+Useful helpers (from `threedps.helpers`): `box`, `cylinder`, `tube`, `prism`, `hole`, `clearance_hole`, `teardrop_hole`, `tray`, `tray_lid`, `bracket_plate`, `l_bracket`, `at`, `seat`, `bounding_box_mm`, `export_part`, `check_export`. See `references/build123d-cookbook.md`.
 
 ### Removing and hollowing material
 
@@ -187,10 +207,10 @@ Re-verify afterwards and report the grams saved.
 
 Suggest a split when it removes supports, avoids a long sagging bridge, gives a visible face a better finish, lets each piece print in its strongest orientation, or makes an oversized part fit. `3dps verify` tests cuts and reports a worthwhile one as `SPLIT`; you may also propose one from the design itself.
 
-Always ask first, because it adds assembly work and a seam. Offer **screws** (strong, can be reopened) or **glue** (simple, permanent). Then, in `part.py`:
+Always ask first, because it adds assembly work and a seam. Offer **screws** (strong, can be reopened), **glue** (simple, permanent) or pieces that **slide or click** together (no tools, for light loads). Then, in `part.py`:
 - cut on a hidden or natural edge and keep the joint out of the main load path;
 - add alignment pins, plus screw holes if screwed (recipe in `references/build123d-cookbook.md`);
-- export one STL per piece (`part_a.stl`, `part_b.stl`), each in its own print orientation, and verify them together with `3dps verify part_a.stl part_b.stl --brief brief.json`: this checks each piece and compares the budgets with their sum.
+- export one STL per piece (`part_a.stl`, `part_b.stl`), each in its own print orientation, and verify them together with `3dps verify part_a.stl part_b.stl --brief brief.json`: this checks each piece and compares the budgets with their sum. Name a piece twice when it is printed twice; `3dps strength` takes all pieces the same way.
 
 ### Features shared by several parts
 
@@ -251,18 +271,21 @@ The summary ends with `Can be improved (mode: ask|auto)`, following the user's s
 It slices the part at `light`, `normal` and `strong` and writes no files. Recommend the lightest one that suits the load, and say what it risks. Save the choice as `strength` in `brief.json` and verify again, so that `ready.3mf` has it. A choice below the use-case preset gives the warning `STR-001`: pass it on once with a simple load test, then respect the choice.
 
 By verdict:
-- **FAIL** → fix the CAD source and re-export until it clears (or stop and ask the user if the fix needs a design/orientation/support decision they should make). Never mute checks to pass.
-- **CAUTION — TEST FIRST** → explain the warnings; to test one critical fit, prefer a **small test piece cut from the real part** (the hook, the clip, the rim) over the general coupon, and say in one sentence what it is for. If the coupon is recommended for calibration, generate one (`3dps coupon`, written to `./3dps-output/`) and count its material/time (when slicing is available, requesting `coupon_requested: true` slices the coupon and includes it in whole-job totals); if supports are the issue, redesign first — enabling `supports_allowed: true` requires explicit user confirmation and even a successful supported slice stays CAUTION (`SUP-001` warning) until supports are removed.
+- **FAIL** → fix the CAD source and re-export until it clears. Small corrections that keep look and function, such as a steeper bevel, need no question, even when the item says `ask user`: that tag is about allowing supports or changing the design (or stop and ask the user if the fix needs a design/orientation/support decision they should make). Never mute checks to pass.
+- **CAUTION — TEST FIRST** → explain the warnings; to test one critical fit, prefer a **small test piece cut from the real part** (the hook, the clip, the rim) over the general coupon, and say in one sentence what it is for. Recipes for that and for a row of test rings are in the cookbook. If the coupon is recommended for calibration, generate one (`3dps coupon`, written to `./3dps-output/`) and count its material/time (when slicing is available, requesting `coupon_requested: true` slices the coupon and includes it in whole-job totals); if supports are the issue, redesign first — enabling `supports_allowed: true` requires explicit user confirmation and even a successful supported slice stays CAUTION (`SUP-001` warning) until supports are removed.
 - **PASS (static)** / **READY (sliced)** → report the verdict honestly (sliced beats static; static never proves fit/strength; READY requires validated presets, clean G-code readback, reported grams/time and whole-job budgets within limits).
 - If the material budget is exceeded, use whole-job totals (quantity × per-copy + coupon, sliced when available; otherwise heuristic) and apply savings tips without going below the use-case floors; never suggest lowering infill below the preset floor — show the trade-off and ask the user which constraint to relax.
 
 ## 8. Hand off
 
-Keep it short, in chat. Tell the user:
-- the verdict and the file to print (sliced `ready.3mf` if available, otherwise `part.stl`), plus `part.py` for later edits. Offer to open it in the slicer. Open only the current `ready.3mf`, never a file from `draft/`, and say when an already open window shows an older version,
-- the strength table and which level the file uses,
-- **what improved** across the runs: grams, percent and time saved since the first version, and issues fixed (sliced or estimated, as the tool states),
-- the before/after picture `3dps-output/part/changes.jpg`, shown inline if possible,
-- **what can still be improved**, with the saving and trade-off of each option, including possibly unnecessary features and hollowing,
-- assumptions, what is unverified (strength, safety, exact fit), and the next step (test piece, load test or print),
-- one question about the result, such as what they would change after the first print. Use the answer for the next version.
+First draw the finished part with the stand-ins and marks of the draft: `draw_draft(..., final=True)` writes `final.jpg` and `final.html`. Its `warnings` also show whether the real part still fits around everything.
+
+Then write a **short** message in this order, and leave out what does not apply:
+1. The verdict in plain words, and the file to print: `ready.3mf` when sliced, otherwise `part.stl` with the settings to use. Offer to open it in the slicer. Open only the current file, never one from `draft/`, and say when an open window still shows an older version.
+2. The finished picture, shown as in "Showing pictures".
+3. **What to do next, in order**: the test piece, the print, then a load test. As a rule of thumb, hang or place about three times the real weight for a day, with nobody underneath.
+4. The strength table, which level the file uses, and your recommendation.
+5. At most two improvements that are worth it, with saving and drawback. For a revision, say what changed and what it saved, and show `changes.jpg`.
+6. What is assumed or unproven, in one line, and one question, such as what does not fit after the first print. Use the answer for the next version.
+
+**If someone else prints it**, add a short message to forward: which file first, material, layer height, walls, infill, supports, and how to choose between variants.
