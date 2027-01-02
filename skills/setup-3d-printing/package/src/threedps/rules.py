@@ -744,6 +744,22 @@ def evaluate(
         if frac <= 0.02 and min_mm < floor * 1.1:
             coupon_recommended = True
 
+    if metrics.get("layers"):
+        from .printability import LEVELS, judge_layers
+
+        hard, reasons = judge_layers(metrics["layers"])
+        if hard:
+            _finding(
+                findings,
+                fid="PRINT-001",
+                severity="warning",
+                category="printing",
+                message=f"{'Hard to print' if hard == len(LEVELS) - 1 else 'Needs care while printing'}: {'; '.join(reasons)}.",
+                fix="Make free-standing parts at least 4 mm thick or a tenth of their height, join them more often, "
+                "print openwork lying flat as separate panels, or use fewer and larger openings.",
+            )
+            coupon_recommended = True
+
     gap = metrics.get("smallest_gap_mm")
     if gap is not None and gap < 0.2:
         _finding(

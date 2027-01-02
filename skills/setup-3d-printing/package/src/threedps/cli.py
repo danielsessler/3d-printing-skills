@@ -491,6 +491,7 @@ def _named_file_arg(value: str) -> tuple[str, str]:
 def _cmd_preview(args: argparse.Namespace) -> int:
     from . import paths as pths
     from .draft import NOTICE, Idea, draw_draft, draw_ideas
+    from .printability import describe
 
     models = [Path(f).resolve() for f in args.file]
     around = dict(args.around)
@@ -530,6 +531,9 @@ def _cmd_preview(args: argparse.Namespace) -> int:
         print(f"{NOTICE}: {result['jpg']}")
         if result.get("html"):
             print(f"3D view: {result['html']}")
+        ratings = result["printing"] if several else {labels[0]: result["printing"]}
+        for name, rating in ratings.items():
+            print(f"{name}: {describe(rating)}" + "".join(f"\n  - {reason}" for reason in rating["reasons"]))
         for warning in result["warnings"]:
             print(f"Check: {warning}")
     return 0

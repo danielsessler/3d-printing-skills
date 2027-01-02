@@ -34,7 +34,7 @@ Run `<venv>/bin/python part.py`, then `<venv>/bin/3dps verify part.stl --brief b
 | `draw_draft(folder, part, title, around={}, bought={}, cut=("x", 20), marks=[...], front="-y", view="above", color=None, colors={}, final=False, view_3d=True)` | `draft.jpg` and `draft.html` (3D view), or `final.jpg` and `final.html` with `final=True` |
 | `Mark(start, end, text="", guess=False, in_use=False)` | A measured line; the length is added for you, and guesses are red. `in_use=True` draws it in the "in use" picture |
 
-Both functions return the paths they wrote and `warnings` about things drawn inside each other. `Rot` from build123d turns a shape: `Rot(90, 0, 0) * shape` points its top at the user (-Y), `Rot(0, 90, 0) * shape` points it to the right (+X).
+Both functions return the paths they wrote, `warnings` about things drawn inside each other, and `printing`: how hard each idea is to print, with reasons, pieces, grams and hours. `Rot` from build123d turns a shape: `Rot(90, 0, 0) * shape` points its top at the user (-Y), `Rot(0, 90, 0) * shape` points it to the right (+X).
 
 - `part` can be a mapping of named pieces, such as `{"box": ..., "lid": ...}`; each gets its own shade, and the 3D view can hide it.
 - `color` is the colour the part will be printed in, and `colors` sets single things or pieces by name: `color="red", colors={"wheels": "black", "plant": "green"}`.
@@ -93,7 +93,7 @@ export_part(pot.union(foot), "part.stl")
 
 - Join meshes with `a.union(b)` and cut with `a.difference(b)`. Do not use `+`, which only puts them in one file. Turn build123d shapes into meshes first with `as_mesh`.
 - Keep the change of radius per mm of height below 1 (45°), so that it prints without supports; here it is about 0.4.
-- Openwork needs struts of at least 1.6 mm and openings with a pointed top.
+- Openings cost much more than they seem: keep struts at 4 mm or more, give openings a pointed top, and print panels lying flat where you can. Check with `3dps preview part.stl`, which names the risks.
 
 ## Text
 

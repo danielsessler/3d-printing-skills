@@ -81,6 +81,12 @@ What the brief needs by the time you build (fields of `brief.json`):
 
 **Look things up first** when the part touches an animal, a plant, food, health or a child: what harms them, and what has proven to work. Five minutes of reading can rule out an idea that looks good.
 
+**Design for the printer, not for the picture.** An ordinary FDM printer lays down a 0.4 mm thread, layer by layer, from the bed up. It is good at closed walls, curves, twists, text and flat panels, and bad at thin free-standing sticks, cages, lace and anything that starts in mid-air. `draw_ideas` rates every idea (`easy`, `needs care`, `hard`) with its plastic and time, and writes that into the picture:
+- **Rated `hard`? Redesign it before showing it**: thicker, fewer and larger openings, flat panels that are put together, another position on the bed. "Shapes an FDM printer likes" in `references/design-rules.md` has ways that stay beautiful.
+- Show a `hard` idea only when it is worth it and nothing easier comes close: one at most, never as your recommendation, and say what will probably go wrong.
+- At least one idea must be `easy`, and your recommendation is `easy` unless you explain why not.
+- The rating is rough. Think through the print yourself as well: which side is on the bed, what hangs in the air, what wobbles, how many pieces someone has to print and put together.
+
 Do not fall in love with the first solution. Before detailing anything, sketch **up to four clearly different solutions** and show them in one picture.
 
 - **Compare the size with the print bed first** (`doctor` shows it). If the part is bigger, every idea must show how it is split or what is bought instead.
@@ -164,8 +170,9 @@ print(draw_draft(
 - It writes `draft.jpg` (in use, cut open, four sides) and `draft.html`, a 3D view to turn, take apart and cut open, which needs no internet. Show both. For existing model files use `<venv>/bin/3dps preview draft.stl --with bottle=bottle.stl --cut x=20 --front +y`; with two to four files it compares them side by side, for example now and new.
 - **Cut through the critical spot**: the hook in its slot, the clip on its rail, the screw in its hole. Check there that the part goes in, holds and comes out again. If the user does not want cut views, leave it out of their picture, but still draw and check it for yourself. `warnings` must be empty here too.
 - **Mark the sizes that matter**, above all the one the user worried about. Set `in_use=True` when it reaches beyond the part, such as how far everything hangs down. Set `guess=True` on every size of the **user's things or surroundings** that you assumed; these appear in red. Your own design choices are not guesses.
-- Include everything that shapes the part: real proportions, number of hooks or screws, direction, height. Leave out fine details and cut-outs, unless they are what the user is deciding on. Do not report a verdict, grams or print time; it stays labelled **DRAFT — NOT VERIFIED**. If the user set a limit ("not two spools"), give a rough upper bound and call it that.
+- Include everything that shapes the part: real proportions, number of hooks or screws, direction, height. Leave out fine details and cut-outs, unless they are what the user is deciding on. Give plastic and time only as the rough values from `printing`, and no verdict; it stays labelled **DRAFT — NOT VERIFIED**. If the user set a limit ("not two spools"), give a rough upper bound and call it that.
 - **Doubts about thin, steep or open shapes?** Check them for yourself on a scratch export in `draft/` with `3dps verify --no-slice`, before the user approves something that cannot be printed. The same goes for things that roll, slide or tip: work it out, and call the result a calculation.
+- **`printing` must not be `hard`** for an approved idea. If it got worse since the idea, change the shape before you show it. Say in one line how each piece lies on the bed.
 - Before sending, question the draft the way the user will: Is anything taller, thicker or wider than it needs to be? Is it stable with the real object in it, and where is the weight? Is there room for a hand? Is left and right correct as seen from the front? Can it be printed and used without fiddling?
 
 **Write the shape as a `build()` function with named sizes.** After approval it moves into `part.py` and `draft.py` imports it from there, so that the picture and the print stay the same thing.
@@ -272,6 +279,8 @@ The summary ends with `Can be improved (mode: ask|auto)`, following the user's s
 ```
 
 It slices the part at `light`, `normal` and `strong` and writes no files. Recommend the lightest one that suits the load, and say what it risks. Save the choice as `strength` in `brief.json` and verify again, so that `ready.3mf` has it. A choice below the use-case preset gives the warning `STR-001`: pass it on once with a simple load test, then respect the choice.
+
+**`PRINT-001`** means the part passes the geometry checks but is likely to fail on the printer: thin free-standing sticks, or dozens of small islands per layer that leave strings. Change the design. Do not hand it over with a warning unless the user has decided to try it.
 
 By verdict:
 - **FAIL** → fix the CAD source and re-export until it clears. Small corrections that keep look and function, such as a steeper bevel, need no question, even when the item says `ask user`: that tag is about allowing supports or changing the design (or stop and ask the user if the fix needs a design/orientation/support decision they should make). Never mute checks to pass.

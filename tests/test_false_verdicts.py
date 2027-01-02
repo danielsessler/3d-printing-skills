@@ -523,6 +523,19 @@ def test_engraved_text_is_not_a_thin_wall(tmp_path):
         part = export_part(scope[name], tmp_path / f"{name}.stl")
         report = verify_model(part, brief, {}, out_dir=tmp_path / name, slice_enabled=False)
         assert not [f["id"] for f in report["findings"] if f["severity"] == "error"], name
+    # Other machines have other fonts, and wide round letters have tops longer than a small arch.
+    for width in (6, 12, 30):
+        groove = box(60, 6, 30) - at(b.Rot(90, 0, 0) * helpers.cylinder(width, 2), 30, 0.6, 15)
+        overhang = analyze_mesh(helpers.as_mesh(groove), overhang_limit_deg=45)["overhang"]
+        assert overhang["area_mm2"] == 0, width
+    deep = box(60, 9, 30) - at(b.Rot(90, 0, 0) * helpers.cylinder(30, 9), 30, 6, 15)
+    assert analyze_mesh(helpers.as_mesh(deep), overhang_limit_deg=45)["overhang"]["area_mm2"] > 20
+    # A thin bar hanging between two walls is not a ledge of its own flat underside.
+    for turn in (0, 15, 30):
+        bar = at(b.Rot(0, 90, 0) * b.Rot(0, 0, turn) * helpers.cylinder(3, 62), 4, 10, 30)
+        frame = box(5, 20, 40) + at(box(5, 20, 40), 65) + bar
+        facts = analyze_mesh(helpers.as_mesh(frame), overhang_limit_deg=45)["overhang"]
+        assert facts["small_arch_area_mm2"] == 0 and facts["area_mm2"] + facts["bridge_area_mm2"] > 90, turn
     # A real wall that is too thin is still found, also when it stands next to text.
     fin = export_part(scope["top"] + at(box(0.3, 30, 15), 2, 0, 5), tmp_path / "fin.stl")
     report = verify_model(fin, brief, {}, out_dir=tmp_path / "fin", slice_enabled=False)

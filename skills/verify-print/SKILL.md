@@ -97,6 +97,7 @@ It writes no files. Offer it when the part is heavier or slower than the user ex
 
 - Mesh: readable, watertight, consistent winding, bodies count (vs declared `bodies`), floating components, plausible units, bed fit/rotation, seated at Z=0, bed contact area.
 - Supports/overhangs: non-bridge overhang area beyond material/calibration limit (with 0.5° float tolerance so exact 45° chamfers pass), worst angle, estimated support footprint/grams; true bridges classified by opposing supports with span vs guideline; candidate orientations (deduplicated).
+- **Hard to print** (`PRINT-001`): thin free-standing sticks that wobble, and layers with dozens of small islands that leave strings. The geometry is valid and the slicer does not complain, so say clearly that the print will probably fail or look bad, and offer a sturdier design.
 - Floors and flat sections: thinner than the use-case wall minimum → `FLOOR-001` warning, below half of it → error. A thin floor can be fine when nothing loads it; ask the user rather than assuming.
 - Bed areas the printer keeps clear, read from the configured machine preset (`BED-006`).
 - Enclosure for large ABS/ASA/PA parts and all PC (`MAT-009`): ask the user, then save it with `3dps setup preferences --enclosure yes|no`.

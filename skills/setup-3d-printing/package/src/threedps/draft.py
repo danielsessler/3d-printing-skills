@@ -21,6 +21,7 @@ import numpy as np
 
 from .helpers import as_mesh
 from .preview import _basis
+from .printability import describe, rate
 from .timeline import _draw, _font, _lighter, _plain
 
 NOTICE = "DRAFT — NOT VERIFIED"
@@ -38,6 +39,7 @@ _PRINTED = ((240, 120, 40), (252, 190, 110), (186, 76, 24), (250, 214, 160))
 _BOUGHT = ((38, 148, 140), (120, 190, 120))
 _AROUND = ((112, 128, 150), (206, 211, 219), (178, 160, 196), (196, 186, 160), (150, 184, 208), (214, 178, 184))
 _KNOWN, _GUESS = "#1f3a8a", "#c81e1e"
+_RATING = {"easy": "#15803d", "needs care": "#b45309", "hard": "#c81e1e"}
 _SMALL, _GAP, _MARGIN = 240, 12, 16
 _BIG = 2 * _SMALL + _GAP
 _MAX_FACES = 60_000
@@ -429,6 +431,10 @@ def _size_text(mesh) -> str:
     return " × ".join(f"{v:.0f}" for v in mesh.extents) + " mm"
 
 
+def _rating_text(rating: dict[str, Any]) -> str:
+    return describe(rating) + (": " + rating["reasons"][0] if rating["reasons"] else "")
+
+
 def _output(folder: str | Path) -> Path:
     from .paths import prepare_output_dir
 
@@ -447,6 +453,8 @@ def draw_ideas(
     colors: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write ideas.jpg: every idea alone, in use when it has surroundings, and cut open when it has a cut.
+
+    Each idea also gets a rough rating of how hard it is to print, with plastic and time.
 
     view "below" looks up from underneath, for parts under a desk, shelf or
     ceiling; "top" and "straight" look at flat things such as signs and cutters.
@@ -489,7 +497,12 @@ def draw_ideas(
     width = 2 * _MARGIN + len(ideas) * (size + _GAP) - _GAP
     groups = [_entries(*layers) for layers in zip(pieces, bought, around)]
     rows = _legend([e for group in groups for e in group], width - 2 * _MARGIN)
-    notes = [textwrap.wrap(_plain(i.note), size // 7) for i in ideas]
+    ratings = [rate(i.part) for i in ideas]
+    notes = [
+        [(line, "#333333") for line in textwrap.wrap(_plain(idea.note), size // 7)]
+        + [(line, _RATING[r["level"]]) for line in textwrap.wrap(_plain(_rating_text(r)), size // 7)]
+        for idea, r in zip(ideas, ratings)
+    ]
     top = 64 + 18 * len(rows)
     caption = 46 + 16 * max(len(n) for n in notes)
     height = top + caption + size + (_GAP + size) * (any(used) + bool(cut_spans)) + _MARGIN
@@ -505,8 +518,8 @@ def draw_ideas(
         # The size is compared with the print bed, so it leaves out what is bought.
         printed = _size_text(parts[i]) + (" printed" if idea.bought else "")
         pen.text((x, y + 22), _plain(printed), font=_font(12), fill="#777777")
-        for n, line in enumerate(notes[i]):
-            pen.text((x, y + 39 + 16 * n), line, font=_font(12), fill="#333333")
+        for n, (line, ink) in enumerate(notes[i]):
+            pen.text((x, y + 39 + 16 * n), line, font=_font(12), fill=ink)
         y += caption
         canvas.paste(_view(*alone[i], alone_direction, size, alone_scales[i]), (x, y))
         if enlarged[i]:
@@ -527,7 +540,7 @@ def draw_ideas(
         for i in range(len(ideas))
         for text in _overlaps(pieces[i], [*bought[i], *around[i]], among_pieces=False)
     ]
-    return {"jpg": str(out), "warnings": warnings}
+    return {"jpg": str(out), "warnings": warnings, "printing": {chr(65 + i): r for i, r in enumerate(ratings)}}
 
 
 def draw_draft(
@@ -624,6 +637,9 @@ def draw_draft(
     pen = ImageDraw.Draw(canvas)
     notice = "FINISHED SHAPE" if final else NOTICE
     line = [notice, _size_text(mesh)] + (["red = assumed size" if final else "red = guess, please check"] if any(m.guess for m in marks) else [])
+    rating = rate(part)
+    if not final:
+        line.append(describe(rating))
     _draw_head(pen, title, " · ".join(line), rows)
     for (x, y), (name, tile) in zip(spots, [*big, *small, *([strip] if strip else [])]):
         canvas.paste(tile, (_MARGIN + x, top + y))
@@ -642,6 +658,7 @@ def draw_draft(
         "jpg": str(jpg),
         "html": str(page) if view_3d and written else None,
         "warnings": _overlaps(pieces, others),
+        "printing": rating,
     }
 
 

@@ -10,6 +10,24 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 - Add **fillets/ribs** at inside corners and stress risers; sharp internal corners concentrate stress. Reinforce screw bosses with ribs; avoid relying on a single perimeter around a hole.
 - Geometry rules are heuristics — structural parts need a physical load test before trusting them. Say so.
 
+## Shapes an FDM printer likes
+
+Beauty and easy printing go together when the shape comes from what the nozzle does well.
+
+| Works well | Instead of |
+| --- | --- |
+| Closed walls that twist, swell, pleat or wave (`vase`), leaning less than 45° | Lace, lattices and woven strands |
+| Facets, steps and visible layer lines used on purpose | Many thin spikes, petals or leaves |
+| Flat panels with cut-outs, printed lying down, then slotted or screwed together | The same openwork standing upright |
+| Few large openings with pointed or arched tops and bridges between them of 4 mm or more | Many small holes with 1–2 mm between them |
+| Relief up to 1–2 mm deep on a closed wall | Free-standing details |
+| Bars as thick as a tenth of their height, tied together every 30 mm, or bought rods | Cages of thin upright bars |
+| One to five pieces with a large flat side on the bed | Dozens of small pieces to put together |
+| Translucent walls of 0.8–1.2 mm, where thickness draws the pattern in the light | Holes that let the light through |
+| A second colour by changing the filament at one height | Small inlays in many colours |
+
+Warning signs: more than about 12 separate small islands in one layer, sticks more than ten times as tall as they are thick, a foot smaller than a stamp under a tall part, more than 24 hours of printing. Petals, feathers and leaves work as overlapping relief on a closed body, or as single flat pieces of at least 2 mm.
+
 ## Long spans and constant load
 
 - Plastic **creeps**: under a constant load it keeps sagging for months. Expect two to four times the first deflection (heuristic; worst for PLA in warm rooms and for thin plates).

@@ -310,10 +310,23 @@ _MAX_ARCH_MM = 4.0
 _MAX_LEDGE_MM = 0.8
 
 
-def _small_arches(mesh, verts: np.ndarray, over: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _reaches_below(verts: np.ndarray, edges: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Whether the face at each edge lies below it, also for a sloping edge such as a curved ceiling."""
+    a, b = verts[edges[:, 0]], verts[edges[:, 1]]
+    third = faces[(faces != edges[:, :1]) & (faces != edges[:, 1:])].reshape(len(edges), -1)[:, 0] if len(edges) else np.zeros(0, int)
+    c = verts[third]
+    run = b[:, :2] - a[:, :2]
+    length = (run**2).sum(axis=1)
+    along = ((c[:, :2] - a[:, :2]) * run).sum(axis=1) / np.maximum(length, 1e-12)
+    line = a[:, 2] + along * (b[:, 2] - a[:, 2])
+    return (length > 1e-8) & (c[:, 2] < line - 0.02)
+
+
+def _small_arches(mesh, verts: np.ndarray, over: np.ndarray, hanging: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Patch number of every overhanging face, and which faces belong to a narrow arch or ledge.
 
     An arch rises from printed material on both sides; a tip or a lip does not.
+    Faces in hanging, such as the flat underside of a bar, cannot hold others.
     """
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -327,8 +340,7 @@ def _small_arches(mesh, verts: np.ndarray, over: np.ndarray) -> tuple[np.ndarray
     rim = np.where(over[pairs].sum(axis=1) == 1)[0]
     mine = np.where(over[pairs[rim, 0]], pairs[rim, 0], pairs[rim, 1])
     other = np.where(over[pairs[rim, 0]], pairs[rim, 1], pairs[rim, 0])
-    edge_z = verts[shared[rim]][:, :, 2]
-    held = verts[mesh.faces[other]][:, :, 2].min(axis=1) < edge_z.min(axis=1) - 0.02
+    held = _reaches_below(verts, shared[rim], mesh.faces[other]) & ~hanging[other]
     order = np.argsort(patch[mine], kind="stable")
     rim_patch = patch[mine][order]
     faces_over = np.where(over)[0]
@@ -341,11 +353,11 @@ def _small_arches(mesh, verts: np.ndarray, over: np.ndarray) -> tuple[np.ndarray
         triangles, sizes = verts[mesh.faces[members]][:, :, :2], np.asarray(mesh.area_faces[members])
         borders = verts[shared[rim[edges]]][:, :, :2]
         span = _bridge_span(triangles, sizes, borders, held[edges])
-        if span is None and sizes.sum() > 0:
-            ledge = _distance_to_edges(_spread_points(triangles, sizes), borders[held[edges]]).max() <= _MAX_LEDGE_MM
-            arch[members] = ledge
-        elif span is not None and span <= _MAX_ARCH_MM:
+        if span is not None and span <= _MAX_ARCH_MM:
             arch[members] = True
+        elif sizes.sum() > 0:
+            # A shallow ledge is held by the wall behind it, however long it is.
+            arch[members] = _distance_to_edges(_spread_points(triangles, sizes), borders[held[edges]]).max() <= _MAX_LEDGE_MM
     return patch, arch
 
 
@@ -373,7 +385,7 @@ def _overhang_stats(mesh, verts: np.ndarray, limit_deg: float) -> dict[str, Any]
         bridge_area = 0.0
     arch_area, patches = 0.0, np.zeros(0)
     if np.any(over):
-        patch, arch = _small_arches(mesh, verts, over)
+        patch, arch = _small_arches(mesh, verts, over, over_all)
         arch_area = float(areas[arch].sum())
         over = over & ~arch
         patches = np.bincount(patch[over], weights=areas[over]) if np.any(over) else patches
@@ -717,6 +729,8 @@ def analyze_mesh(
     bed_mm: list[float] | None = None,
 ) -> dict[str, Any]:
     """Measure a trimesh.Trimesh without interpreting use-case rules."""
+    from .printability import layer_profile
+
     bed = list(bed_mm) if bed_mm else [220.0, 220.0, 250.0]
     if len(bed) != 3:
         raise ValueError("bed_mm must be [x, y, z] in millimetres")
@@ -768,6 +782,7 @@ def analyze_mesh(
         "z_min_mm": bodies["z_min_mm"],
         "seated_at_z0": bodies["seated_at_z0"],
         "orientation_candidates": orientations,
+        "layers": layer_profile(mesh) if mesh.is_volume else None,
         "nozzle_mm": float(nozzle_mm),
         "min_wall_mm": float(min_wall_mm),
         "winding_warning": warned_winding,
