@@ -30,19 +30,19 @@ Run `<venv>/bin/python part.py`, then `<venv>/bin/3dps verify part.stl --brief b
 
 | Call | Writes |
 | --- | --- |
-| `draw_ideas(folder, [Idea(name, part, note="", around={}, bought={}, cut=None), ...], title, front="-y", below=False, color=None, colors={})` | `ideas.jpg`: 2 to 4 ideas side by side at one scale, alone, in use and cut open |
-| `draw_draft(folder, part, title, around={}, bought={}, cut=("x", 20), marks=[...], front="-y", below=False, color=None, colors={}, final=False, view_3d=True)` | `draft.jpg` and `draft.html` (3D view), or `final.jpg` and `final.html` with `final=True` |
+| `draw_ideas(folder, [Idea(name, part, note="", around={}, bought={}, cut=None), ...], title, front="-y", view="above", color=None, colors={})` | `ideas.jpg`: 2 to 4 ideas side by side at one scale, alone, in use and cut open |
+| `draw_draft(folder, part, title, around={}, bought={}, cut=("x", 20), marks=[...], front="-y", view="above", color=None, colors={}, final=False, view_3d=True)` | `draft.jpg` and `draft.html` (3D view), or `final.jpg` and `final.html` with `final=True` |
 | `Mark(start, end, text="", guess=False, in_use=False)` | A measured line; the length is added for you, and guesses are red. `in_use=True` draws it in the "in use" picture |
 
 Both functions return the paths they wrote and `warnings` about things drawn inside each other. `Rot` from build123d turns a shape: `Rot(90, 0, 0) * shape` points its top at the user (-Y), `Rot(0, 90, 0) * shape` points it to the right (+X).
 
 - `part` can be a mapping of named pieces, such as `{"box": ..., "lid": ...}`; each gets its own shade, and the 3D view can hide it.
-- `color` is the colour the part will be printed in, and `colors` sets others by name: `color="white", colors={"plant": "green"}`.
+- `color` is the colour the part will be printed in, and `colors` sets single things or pieces by name: `color="red", colors={"wheels": "black", "plant": "green"}`.
 - `bought` are things to buy that belong to the solution. Names keep their colour across all ideas and appear in the legend.
 
 - `around` maps names to rough stand-ins for what the part is used with: a cylinder for a bottle, a box for a wall or table. Place them where they really sit; they are never printed.
 - `front` is the side the user looks at: `-y`, `+y`, `-x` or `+x`. A wall holder with the wall at Y=0 has its front at `+y`.
-- `below=True` looks up from underneath, for parts under a desk, shelf or ceiling.
+- `view="below"` looks up from underneath, for parts under a desk, shelf or ceiling; `"top"` and `"straight"` suit flat things such as signs and cutters.
 - `cut` slices everything open at that position. Choose the spot that decides whether the part works. Marks appear in the cut, otherwise in the first view, so give them the same position along that axis.
 
 ## Helper reference
@@ -55,6 +55,9 @@ Both functions return the paths they wrote and `warnings` about things drawn ins
 | `prism(outline, length, axis="x")` | Side profile pulled out along an axis, for ramps, hooks, brackets and clips. The outline is (y, z), (x, z) or (x, y) for axis x, y or z and keeps its coordinates |
 | `vase(radius, height, wall=2, floor=2, inside=None)` | Free-form pot, shade or cup; `radius(angle_deg, z)` gives the outer radius. `inside=70` keeps a round bore |
 | `fit_gauge([cutter, ...], height=8, wall=4)` | Row of test rings, one per hole shape; ring n has n notches |
+| `turned([(radius, height), ...])` | Shape turned on a lathe around Z: wheels, knobs, cones, bowls |
+| `flat(polygon, height)` | Flat artwork with holes from a shapely polygon: cutters, stamps, stencils, signs. `polygon.buffer(0.8)` makes an outline wider, `shapely.affinity.scale(polygon, -1, 1)` mirrors it |
+| `cable([(x, y, z), ...], d, bend=None)` | Bent cable, hose or wire, mostly as a stand-in |
 | `as_mesh(shape)` | Turns any shape into a trimesh mesh |
 | `hole(part, d, x, y, depth=None, z=None)` | Vertical hole: `z=None, depth=None` through all; `z=None, depth=D` blind from bottom; `z=Z, depth=None` through from Z upward; `z=Z, depth=D` blind from Z upward. Rejects non-positive sizes. |
 | `clearance_hole(part, nominal_mm, x, y, clearance_mm=0.2)` | Through-hole sized nominal + 2·clearance |
@@ -67,7 +70,7 @@ Both functions return the paths they wrote and `warnings` about things drawn ins
 | `seat(shape)` | Drop lowest point to Z=0, XY min to 0 |
 | `bounding_box_mm(shape)` | min/max/size dict |
 | `export_part(shape, path, fmt=None, do_seat=True)` | Export STL/STEP; STL seated Z=0 by default |
-| `check_export(path)` | Load STL + run `analyze_mesh` (watertight, extents, overhang…) |
+| `check_export(path)` | Size, volume, number of pieces, bed contact and overhang of an exported STL |
 
 You can import anything from `build123d` directly too (`from build123d import Axis, fillet, chamfer, Pos, Rot, Plane, ...`). Four-decimal precision: build123d is a real OCCT B-rep kernel, so booleans/fillets are exact; export tessellates to STL.
 

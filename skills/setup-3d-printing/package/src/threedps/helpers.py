@@ -147,6 +147,71 @@ def vase(radius, height: float, *, wall: float = 2.0, floor: float = 2.0, inside
     return trimesh.Trimesh(vertices, np.vstack(faces))
 
 
+def flat(shape, height: float):
+    """Flat artwork with holes as a solid: cutters, stamps, stencils, signs, logos.
+
+    shape is a shapely polygon or several of them, which can be made with
+    shapely's buffer (outlines), difference and union, and mirrored with
+    shapely.affinity.scale(shape, -1, 1).
+    """
+    b = _b123d()
+    height = _number(height, "height")
+    solid = b.Part()
+    polygons = [p for p in getattr(shape, "geoms", [shape]) if getattr(p, "area", 0) > 1e-6]
+    if not polygons:
+        raise ValueError("flat needs a shapely polygon with an area")
+    for polygon in polygons:
+        if not polygon.is_valid:
+            raise ValueError("The outline crosses itself; repair it with shape.buffer(0)")
+        wires = [
+            b.Wire.make_polygon([(x, y, 0) for x, y, *_ in list(ring.coords)[:-1]], close=True)
+            for ring in (polygon.exterior, *polygon.interiors)
+        ]
+        solid += b.extrude(b.Face(wires[0], wires[1:]), amount=height, dir=(0, 0, 1))
+    return solid
+
+
+def turned(outline: list[tuple[float, float]]):
+    """Shape turned around the Z axis, as on a lathe: wheels, knobs, cones, bowls, axles.
+
+    The outline is (radius, height) from bottom to top; it is closed along the axis.
+    """
+    b = _b123d()
+    if len(outline) < 2:
+        raise ValueError("turned needs an outline of at least 2 points")
+    points = [(_number(r, "radius", positive=False, allow_zero=True), _number(h, "height", positive=False)) for r, h in outline]
+    if min(r for r, _ in points) < 0:
+        raise ValueError("radius cannot be negative")
+    if points[0][0] > 0:
+        points.insert(0, (0.0, points[0][1]))
+    if points[-1][0] > 0:
+        points.append((0.0, points[-1][1]))
+    face = b.Face(b.Wire.make_polygon([(r, 0, h) for r, h in points], close=True))
+    return b.Part() + b.revolve(face, axis=b.Axis.Z)
+
+
+def cable(points: list[tuple[float, float, float]], diameter: float, *, bend: float | None = None):
+    """Round cable, hose or wire along points with rounded corners, mostly as a stand-in.
+
+    bend is the radius of the corners; the default is twice the diameter, or less
+    where the points are close together.
+    """
+    b = _b123d()
+    diameter = _number(diameter, "diameter")
+    if len(points) < 2:
+        raise ValueError("cable needs at least 2 points")
+    spots = [b.Vector(*(_number(v, "point", positive=False) for v in p)) for p in points]
+    shortest = min((q - p).length for p, q in zip(spots, spots[1:]))
+    if shortest < 1e-6:
+        raise ValueError("cable points must differ")
+    if len(spots) == 2:
+        path = b.Line(*spots)
+    else:
+        path = b.FilletPolyline(*spots, radius=min(_number(bend, "bend") if bend else 2 * diameter, 0.45 * shortest))
+    start = b.Plane(origin=path @ 0, z_dir=path % 0)
+    return b.Part() + b.sweep(start * b.Circle(diameter / 2), path=path)
+
+
 def fit_gauge(cutters: list, *, height: float = 8.0, wall: float = 4.0):
     """Row of test rings, one per cutter, to find the hole size that fits before printing the part.
 
@@ -476,11 +541,12 @@ def export_part(shape, path: str | Path, *, fmt: str | None = None, do_seat: boo
 
 
 def check_export(path: str | Path) -> dict[str, Any]:
-    """Quick watertight/bounds check of an exported STL using the 3dps engine."""
+    """The few facts worth a look right after export; `3dps verify` checks the rest."""
     from .mesh import analyze_mesh, load_mesh
 
-    mesh = load_mesh(path)
-    return analyze_mesh(mesh)
+    facts = analyze_mesh(load_mesh(path))
+    keys = ("watertight", "extents_mm", "volume_mm3", "body_count", "bed_contact_area_mm2")
+    return {**{k: facts[k] for k in keys}, "overhang_mm2": facts["overhang"]["area_mm2"]}
 
 
 __all__ = [
@@ -491,6 +557,9 @@ __all__ = [
     "prism",
     "vase",
     "fit_gauge",
+    "cable",
+    "flat",
+    "turned",
     "as_mesh",
     "hole",
     "clearance_hole",

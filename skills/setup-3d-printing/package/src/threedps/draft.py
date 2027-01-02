@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import textwrap
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -24,6 +25,13 @@ from .timeline import _draw, _font, _lighter, _plain
 
 NOTICE = "DRAFT — NOT VERIFIED"
 FRONTS = ("-y", "+y", "-x", "+x")
+# How the main pictures look at the part, and the name of that view.
+VIEWS = {
+    "above": "front, from above",
+    "below": "front, from below",
+    "straight": "straight from the front",
+    "top": "straight from the top",
+}
 MAX_IDEAS = 4
 
 _PRINTED = ((240, 120, 40), (252, 190, 110), (186, 76, 24), (250, 214, 160))
@@ -33,13 +41,14 @@ _KNOWN, _GUESS = "#1f3a8a", "#c81e1e"
 _SMALL, _GAP, _MARGIN = 240, 12, 16
 _BIG = 2 * _SMALL + _GAP
 _MAX_FACES = 60_000
+_TOO_MANY_FACES = 400_000
 _MAX_FACES_3D = 24_000
 _OVERLAP_MM3 = 50.0
 
 
 @dataclass
 class Idea:
-    """One rough solution for the idea picture.
+    """One rough solution for the idea picture, which adds the letters A to D by itself.
 
     bought are the things to buy that belong to the solution, such as a board or
     a tube; around are stand-ins for what it is used with. cut adds a picture cut
@@ -74,10 +83,13 @@ class Mark:
         return f"{length:.1f} mm {self.text}".strip() + (" (guess)" if self.guess else "")
 
 
-def _drawable(shape: Any):
+def _drawable(shape: Any, name: str = ""):
     mesh = _lighter(as_mesh(shape), _MAX_FACES)
-    if len(mesh.faces) > _MAX_FACES:
-        raise ValueError("Model is too detailed to draw; use a simpler draft shape.")
+    if len(mesh.faces) > _TOO_MANY_FACES:
+        raise ValueError(
+            f"{name or 'The part'} is too detailed to draw: {len(mesh.faces):,} triangles, the limit is {_TOO_MANY_FACES:,}. "
+            "Use fewer steps or copies."
+        )
     return mesh
 
 
@@ -96,6 +108,15 @@ def _directions(front: str) -> dict[str, np.ndarray]:
         "straight from the front": ahead,
         "front, from below": 1.2 * ahead + 0.9 * side - 0.9 * up,
     }
+
+
+def _main_direction(front: str, view: str) -> np.ndarray:
+    if view not in VIEWS:
+        raise ValueError(f"view must be one of {', '.join(VIEWS)}, got {view!r}")
+    if view == "top":
+        # A hair towards the front, so that the front is at the bottom of the picture.
+        return np.array([0.0, 0.0, 1.0]) + 1e-4 * _directions(front)["straight from the front"]
+    return _directions(front)[VIEWS[view]]
 
 
 def _room_for(mesh, marks: list[Mark]):
@@ -124,13 +145,18 @@ def _span(mesh, direction: np.ndarray) -> float:
 Layer = tuple[str, Any, tuple[int, int, int]]  # name, mesh, colour
 
 
-def _pieces(part: Any, color: str | None = None) -> list[Layer]:
-    """The printed part, or its pieces in different shades."""
+def _named(part: Any) -> Mapping[str, Any]:
     named = part if isinstance(part, Mapping) else {"": part}
     if not named:
         raise ValueError("The part has no pieces")
-    shades = _shades(color)
-    return [(name, _drawable(s), shades[i % len(shades)]) for i, (name, s) in enumerate(named.items())]
+    return named
+
+
+def _pieces(part: Any, colors: Mapping[str, tuple[int, int, int]] | None = None) -> list[Layer]:
+    """The printed part, or its pieces in different shades."""
+    named = _named(part)
+    colors = colors or _colors(list(named), [], [])
+    return [(name, _drawable(s, name), colors[name]) for name, s in named.items()]
 
 
 def _whole(pieces: list[Layer]):
@@ -149,21 +175,30 @@ def _shades(color: str | None) -> list[tuple[int, int, int]]:
     return [tuple(int(v) for v in np.clip(base * f, 30, 250)) for f in (1.0, 0.8, 1.18, 0.65)]
 
 
-def _colors(bought: list[str], around: list[str], chosen: Mapping[str, str] | None = None) -> dict[str, tuple[int, int, int]]:
+def _colors(
+    printed: list[str],
+    bought: list[str],
+    around: list[str],
+    color: str | None = None,
+    chosen: Mapping[str, str] | None = None,
+) -> dict[str, tuple[int, int, int]]:
     """One colour per name, so the same thing looks the same in every idea."""
     colors: dict[str, tuple[int, int, int]] = {}
-    for names, palette in ((bought, _BOUGHT), (around, _AROUND)):
+    for names, palette in ((printed, _shades(color)), (bought, _BOUGHT), (around, _AROUND)):
         for i, name in enumerate(dict.fromkeys(names)):
             colors.setdefault(name, palette[i % len(palette)])
     for name, color in (chosen or {}).items():
         if name not in colors:
-            raise ValueError(f"colors names {name!r}, which is not in around or bought")
+            raise ValueError(f"colors names {name!r}, which is none of: {', '.join(n for n in colors if n)}")
         colors[name] = _shades(color)[0]
     return colors
 
 
-def _overlaps(pieces: list[Layer], others: list[Layer]) -> list[str]:
-    """Things that are drawn inside each other, which is hard to see in a picture."""
+def _overlaps(pieces: list[Layer], others: list[Layer], *, among_pieces: bool = True) -> list[str]:
+    """Things that are drawn inside each other, which is hard to see in a picture.
+
+    Pieces of a rough idea may plug into each other without the gaps worked out.
+    """
     import manifold3d
 
     def solid(mesh):
@@ -177,7 +212,7 @@ def _overlaps(pieces: list[Layer], others: list[Layer]) -> list[str]:
     layers = [(name or "the part", solid(mesh)) for name, mesh, _ in [*pieces, *others]]
     found = []
     for i, (name, mine) in enumerate(layers[: len(pieces)]):
-        for other, theirs in layers[i + 1 :]:
+        for other, theirs in layers[i + 1 if among_pieces else len(pieces) :]:
             if mine is not None and theirs is not None:
                 volume = float((mine ^ theirs).volume())
                 if volume > _OVERLAP_MM3:
@@ -376,12 +411,14 @@ def _draw_marks(tile, marks: list[Mark], place) -> None:
             sx = min(max(sx, 4), max(tile.width - width - 4, 4))
             sy = min(max(sy, 4), tile.height - height - 4)
             boxes.append((sx, sy, sx + width, sy + height))
-        # Covering another label is worst; covering the drawing is only a pity.
+        # Covering another label is worst, drifting away from its line is bad, covering the drawing is a pity.
         empty = np.abs(pixels - pixels[1, 1]).sum(axis=2) < 12
 
         def cost(candidate) -> float:
             x0, y0, x1, y1 = (int(v) for v in candidate)
-            return 4 * sum(_overlap(candidate, other) for other in taken) + float((~empty[y0:y1, x0:x1]).sum())
+            away = max(left - x1, x0 - right, 0) + max(top - y1, y0 - bottom, 0)
+            crossed = 4 * sum(_overlap(candidate, other) for other in taken)
+            return crossed + 40 * max(away - 12, 0) + 0.5 * float((~empty[y0:y1, x0:x1]).sum())
 
         box = min(boxes, key=cost)
         taken.append(box)
@@ -404,31 +441,43 @@ def draw_ideas(
     *,
     title: str = "Ideas",
     front: str = "-y",
-    below: bool = False,
+    view: str = "above",
+    part_view: str | None = None,
     color: str | None = None,
     colors: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write ideas.jpg: every idea alone, in use when it has surroundings, and cut open when it has a cut.
 
-    below looks up from underneath, for parts under a desk, shelf or ceiling.
+    view "below" looks up from underneath, for parts under a desk, shelf or
+    ceiling; "top" and "straight" look at flat things such as signs and cutters.
+    part_view is a different view for the row that shows the part alone.
     color is the colour the user wants to print in, such as "white" or "#2f6b4f";
-    colors sets others by name, such as {"plant": "green"}.
+    colors sets single things or pieces by name, such as {"plant": "green", "lid": "black"}.
     """
     from PIL import Image, ImageDraw
 
     if not 2 <= len(ideas) <= MAX_IDEAS:
         raise ValueError(f"Compare 2 to {MAX_IDEAS} ideas, got {len(ideas)}; for a single solution use draw_draft")
-    direction = _directions(front)["front, from below" if below else "front, from above"]
-    colors = _colors([n for i in ideas for n in i.bought], [n for i in ideas for n in i.around], colors)
-    pieces = [_pieces(i.part, color) for i in ideas]
-    bought = [[(n, _drawable(s), colors[n]) for n, s in i.bought.items()] for i in ideas]
-    around = [[(n, _drawable(s), colors[n]) for n, s in i.around.items()] for i in ideas]
+    direction = _main_direction(front, view)
+    alone_direction = _main_direction(front, part_view or view)
+    colors = _colors(
+        [n for i in ideas for n in _named(i.part)],
+        [n for i in ideas for n in i.bought],
+        [n for i in ideas for n in i.around],
+        color,
+        colors,
+    )
+    pieces = [_pieces(i.part, colors) for i in ideas]
+    bought = [[(n, _drawable(s, n), colors[n]) for n, s in i.bought.items()] for i in ideas]
+    around = [[(n, _drawable(s, n), colors[n]) for n, s in i.around.items()] for i in ideas]
     parts = [_whole(p) for p in pieces]
     alone = [_scene([*p, *b]) for p, b in zip(pieces, bought)]
     used = [_scene([*p, *b, *a]) if a else None for p, b, a in zip(pieces, bought, around)]
     size = 300 if len(ideas) == 4 else 340
-    # One scale per row, so the ideas can be compared by eye.
-    alone_scale = (size - 30) / max(_span(m, direction) for m, _ in alone)
+    # One scale per row, so the ideas can be compared by eye. Much smaller ones are enlarged and say so.
+    spans = [_span(m, alone_direction) for m, _ in alone]
+    enlarged = [max(spans) / span > 2.0 for span in spans]
+    alone_scales = [(size - 30) / max(spans) * (min(max(spans) / span, 3.0) if big else 1.0) for span, big in zip(spans, enlarged)]
     used_scale = (size - 24) / max((_span(u[0], direction) for u in used if u), default=1.0)
     cut_spans = []
     for part, idea in zip(parts, ideas):
@@ -449,12 +498,19 @@ def draw_ideas(
     _draw_head(pen, title, "ROUGH IDEAS — NOT VERIFIED", rows)
     for i, idea in enumerate(ideas):
         x, y = _MARGIN + i * (size + _GAP), top
-        pen.text((x, y), _plain(f"{chr(65 + i)}  {idea.name}"), font=_font(16), fill="#111111")
-        pen.text((x, y + 22), _plain(_size_text(alone[i][0])), font=_font(12), fill="#777777")
+        # The letter is added here; drop one that is already part of the name.
+        letter = chr(65 + i)
+        name = re.sub(rf"^{letter}\s*[:.)–-]?\s+(?=\S)", "", idea.name)
+        pen.text((x, y), _plain(f"{letter}  {name}"), font=_font(16), fill="#111111")
+        # The size is compared with the print bed, so it leaves out what is bought.
+        printed = _size_text(parts[i]) + (" printed" if idea.bought else "")
+        pen.text((x, y + 22), _plain(printed), font=_font(12), fill="#777777")
         for n, line in enumerate(notes[i]):
             pen.text((x, y + 39 + 16 * n), line, font=_font(12), fill="#333333")
         y += caption
-        canvas.paste(_view(*alone[i], direction, size, alone_scale), (x, y))
+        canvas.paste(_view(*alone[i], alone_direction, size, alone_scales[i]), (x, y))
+        if enlarged[i]:
+            _caption(pen, x, y, "enlarged")
         if used[i]:
             y += size + _GAP
             canvas.paste(_view(*used[i], direction, size, used_scale), (x, y))
@@ -469,7 +525,7 @@ def draw_ideas(
     warnings = [
         f"{chr(65 + i)}: {text}"
         for i in range(len(ideas))
-        for text in _overlaps(pieces[i], [*bought[i], *around[i]])
+        for text in _overlaps(pieces[i], [*bought[i], *around[i]], among_pieces=False)
     ]
     return {"jpg": str(out), "warnings": warnings}
 
@@ -484,7 +540,7 @@ def draw_draft(
     cut: tuple[str, float] | None = None,
     marks: list[Mark] | None = None,
     front: str = "-y",
-    below: bool = False,
+    view: str = "above",
     color: str | None = None,
     colors: Mapping[str, str] | None = None,
     final: bool = False,
@@ -492,17 +548,19 @@ def draw_draft(
 ) -> dict[str, Any]:
     """Write draft.jpg and draft.html for the draft approval. Runs no checks.
 
-    below shows the part in use from underneath, for parts under a desk or shelf.
+    view, color and colors work as in draw_ideas; view only turns the main picture.
     final draws the finished part for the hand-off instead: final.jpg and final.html.
     """
     from PIL import Image, ImageDraw
 
     views = _directions(front)
-    main_name = "front, from below" if below else "front, from above"
-    main = views[main_name]
-    pieces = _pieces(part, color)
+    main = _main_direction(front, view)
+    if view == "top":
+        # The top replaces the least useful of the four small views.
+        views = {**{k: v for k, v in views.items() if k != "straight from the front"}, VIEWS["top"]: main}
+    colors = _colors(list(_named(part)), list(bought or {}), list(around or {}), color, colors)
+    pieces = _pieces(part, colors)
     mesh = _whole(pieces)
-    colors = _colors(list(bought or {}), list(around or {}), colors)
     extra = [(n, _drawable(s), colors[n]) for n, s in (bought or {}).items()]
     things = [(n, _drawable(s), colors[n]) for n, s in (around or {}).items()]
     others = [*extra, *things]
@@ -539,7 +597,7 @@ def draw_draft(
     scale = (size - 30) / max(_span(shown, d) for d in views.values())
     small = [(name, _view(shown, _scene(pieces)[1], d, size, scale)) for name, d in views.items()]
     if near and not cut:
-        _draw_marks(dict(small)[main_name], near, _placer(shown, main, size, scale))
+        _draw_marks(dict(small)[VIEWS[view]], near, _placer(shown, main, size, scale))
 
     step, wide = _SMALL + _GAP, _BIG + _GAP
     if len(big) == 2:
@@ -565,7 +623,7 @@ def draw_draft(
     canvas = Image.new("RGB", (width, top + height + _MARGIN), "white")
     pen = ImageDraw.Draw(canvas)
     notice = "FINISHED SHAPE" if final else NOTICE
-    line = [notice, _size_text(mesh)] + (["red = guess, please check"] if any(m.guess for m in marks) else [])
+    line = [notice, _size_text(mesh)] + (["red = assumed size" if final else "red = guess, please check"] if any(m.guess for m in marks) else [])
     _draw_head(pen, title, " · ".join(line), rows)
     for (x, y), (name, tile) in zip(spots, [*big, *small, *([strip] if strip else [])]):
         canvas.paste(tile, (_MARGIN + x, top + y))

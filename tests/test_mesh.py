@@ -88,3 +88,27 @@ def test_units_implausible_small():
     m = trimesh.creation.box(extents=(0.5, 0.5, 1.0))
     a = analyze_mesh(m)
     assert a["units_plausible"] is False
+
+
+def test_gap_between_moving_bodies_is_measured(tmp_path):
+    import trimesh
+
+    from threedps.brief import normalize_brief
+    from threedps.mesh import analyze_mesh
+    from threedps.verify import verify_model
+
+    def pair(gap):
+        other = trimesh.creation.box((10, 10, 10))
+        other.apply_translation((10 + gap, 0, 0))
+        both = trimesh.util.concatenate([trimesh.creation.box((10, 10, 10)), other])
+        both.apply_translation((0, 0, 5))
+        return both
+
+    assert analyze_mesh(pair(0.43))["smallest_gap_mm"] == 0.43
+    assert analyze_mesh(pair(8))["smallest_gap_mm"] is None
+    assert analyze_mesh(trimesh.creation.box((10, 10, 10)))["smallest_gap_mm"] is None
+    for gap, warned in ((0.1, True), (0.4, False)):
+        path = tmp_path / f"{warned}.stl"
+        pair(gap).export(path)
+        report = verify_model(path, normalize_brief({"bodies": 2, "material": "petg"}), {}, out_dir=tmp_path / str(warned), slice_enabled=False)
+        assert ("GAP-001" in {f["id"] for f in report["findings"]}) == warned

@@ -283,6 +283,22 @@ def _classify_bridges(mesh, verts: np.ndarray, normals: np.ndarray, faces: np.nd
     return bridge_faces, reports
 
 
+def smallest_gap(mesh, search_mm: float = 3.0) -> float | None:
+    """Distance between the closest two bodies, or None when there is one body or they are far apart."""
+    import manifold3d
+
+    if not mesh.is_volume or len(mesh.faces) > 200_000:
+        return None
+    solid = manifold3d.Manifold(
+        manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
+    )
+    bodies = solid.decompose() if solid.status() == manifold3d.Error.NoError else []
+    if not 2 <= len(bodies) <= 12:
+        return None
+    gaps = [a.min_gap(c, search_mm) for i, a in enumerate(bodies) for c in bodies[i + 1 :]]
+    return round(float(min(gaps)), 2) if min(gaps) < search_mm else None
+
+
 def flat_area(mesh) -> float:
     """Area of faces that print as top or bottom layers rather than as walls."""
     return float(mesh.area_faces[np.abs(mesh.face_normals[:, 2]) > 0.7].sum())
@@ -373,16 +389,19 @@ def _overhang_stats(mesh, verts: np.ndarray, limit_deg: float) -> dict[str, Any]
     spots: list[dict[str, Any]] = []
     if np.any(over):
         idx = np.where(over)[0]
-        order = idx[np.argsort(-areas[idx])][:8]
-        for i in order:
-            c = centroids[i]
+        sizes = np.bincount(patch[idx], weights=areas[idx])
+        for number in np.argsort(-sizes)[:8]:
+            if sizes[number] <= 0:
+                break
+            members = idx[patch[idx] == number]
+            c = np.average(centroids[members], axis=0, weights=areas[members])
             spots.append(
                 {
                     "x": round(float(c[0]), 2),
                     "y": round(float(c[1]), 2),
                     "z": round(float(c[2]), 2),
-                    "area_mm2": round(float(areas[i]), 2),
-                    "angle_deg": round(float(angles[i]), 1),
+                    "area_mm2": round(float(sizes[number]), 2),
+                    "angle_deg": round(float(angles[members].max()), 1),
                 }
             )
     return {
@@ -741,6 +760,7 @@ def analyze_mesh(
         "thin_walls": thin,
         "thin_floors": thin_floors,
         "body_count": bodies["body_count"],
+        "smallest_gap_mm": smallest_gap(mesh) if bodies["body_count"] > 1 else None,
         "bodies": bodies["bodies"],
         "cavities": bodies.get("cavities", 0),
         "floating_components": bodies["floating_components"],

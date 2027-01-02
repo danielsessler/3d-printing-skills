@@ -17,6 +17,13 @@ Use-case presets set the floors; these are the reasons and practical techniques.
 - Height helps most: a rib twice as high is eight times as stiff. Use deep ribs or a folded edge along the span instead of a thicker plate, and put joints away from the middle.
 - Above roughly 200–300 mm a wooden board, metal tube or extra leg is usually lighter, stiffer and cheaper. Offer it as `bought`, and say honestly what an all-printed version costs.
 
+## Held by weight, clips and furniture
+
+All values are heuristics; say "calculated", and test with the real thing.
+- **Held by weight**: it slides when the pull passes `weight × friction`. Count on 0.2 for felt and 0.5 for rubber on wood, and aim for twice the pull. Plastic is too light, so plan a closed chamber for a filling: loose nuts or coins about 4 g/cm³, sand 1.5 g/cm³.
+- **Snap arms**: bending strain is about `1.5 × thickness × travel ÷ length²`. For repeated use stay below 1% with PLA, 2% with PETG and 3% with ABS, ASA or PA. Too much? Make the arm longer, not thinner. Print it so that the layers run along the arm.
+- **Surfaces**: rubber and some glues can stain lacquered or waxed wood. Use wool felt on furniture, stuck to the printed part, and ask before gluing anything to rented or borrowed things.
+
 ## Hanging things on a wall
 
 - Ask what the wall is made of. Plasterboard needs cavity anchors rated for the load, or screws into a stud; brick and concrete need plugs. The anchor, not the print, is often the weakest point.
@@ -86,6 +93,30 @@ When the user asks for minimum material, try **cellular cut-outs** in wide, thin
 - **Shafts for knobs and wheels**: ask for a photo of the end. Common ones are 6 mm with a flat side, 6 mm with teeth and a slit, and 6.35 mm (1/4 inch). A ruler cannot tell 6 from 6.35 mm. For teeth, use a plain round hole about 0.1–0.2 mm smaller than the tips and let them bite. Always print a test ring with several hole sizes first.
 - Declare every intended fit in `brief.clearances` with `kind` and `designed_mm` (the modelled per-side gap; add `measured_mm` after measuring a print); if you don't know the printer's real clearance, recommend a test coupon instead of guessing.
 - **Print-in-place / multiple bodies**: every body must touch the bed; leave ≥0.2–0.4 mm clearance between mating faces; declare `bodies` in the brief; verify checks clearance only if declared.
+
+## Short contact with food
+
+No home print is food-safe, so say that once. For cookie cutters and similar tools that touch raw dough for seconds, it helps to:
+- use fresh PLA or PETG without additives, a smooth shape without narrow corners, and no glue in the contact area;
+- wash by hand in lukewarm water right after use, never in the dishwasher, and throw it away when it is scratched or discoloured;
+- keep it away from hot food, drinks and anything that stays in contact for longer.
+
+Cutters: blade about 0.8 mm (two lines) and at least 7 mm deeper than the dough, a wide rim to press on, stamp lines 1–1.5 mm wide and 2–3 mm high, 0.8 mm gap between stamp and cutter (heuristics).
+
+## Things for small children
+
+Numbers from the toy safety rules (16 CFR 1501, EN 71-1, ASTM F963). Meeting them does not make a print a certified toy.
+- **Choking**, under 3 years: nothing that fits completely into a cylinder 31.7 mm wide and 57.1 mm deep, also not a piece that breaks off or a screw that comes loose. Make loose pieces larger than that in at least two directions.
+- **Fingers**: gaps between moving parts either below 5 mm or above 13 mm.
+- No sharp edges or points: round them by at least 2 mm. No magnets, button cells or long cords.
+- Prefer one thick piece over glued ones, and lay the layers so that wheels, ears and handles cannot snap off. Suggest pulling, twisting and dropping it hard before giving it away, and checking it for cracks now and then.
+
+## Printed in place
+
+- Moving parts that come off the printer assembled need a gap of 0.3–0.5 mm on every side, and every piece must stand on the bed by itself.
+- Give the gap no flat ceiling: shape axles and hinges as 45° cones, so that they print without supports and cannot fall out. A wheel pair can be one hourglass-shaped piece inside the body (`turned`).
+- Check the print position, not only the position in use: a car with such wheels prints lying on its side.
+- Declare the number of pieces as `bodies` and the gap as `rotating` or `sliding`. Print a small test with one joint first: if it is stuck, widen the gap by 0.1 mm.
 
 ## Assembly and motion
 

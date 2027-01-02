@@ -730,7 +730,8 @@ def evaluate(
                 location=thin.get("spots", [])[:5],
             )
         elif min_mm < floor:
-            sev = "error" if frac > 0.02 else "warning"
+            speck = float(thin.get("thin_area_mm2") or 0.0) < 1.0 and frac < 0.0005
+            sev = "error" if frac > 0.02 else "info" if speck else "warning"
             _finding(
                 findings,
                 fid="WALL-002",
@@ -742,6 +743,18 @@ def evaluate(
             )
         if frac <= 0.02 and min_mm < floor * 1.1:
             coupon_recommended = True
+
+    gap = metrics.get("smallest_gap_mm")
+    if gap is not None and gap < 0.2:
+        _finding(
+            findings,
+            fid="GAP-001",
+            severity="warning",
+            category="fits",
+            message=f"Two separate bodies are only {gap:g} mm apart, so they will probably fuse while printing.",
+            fix="Leave 0.3–0.5 mm between pieces that have to move, or join them if they belong together.",
+        )
+        coupon_recommended = True
 
     floors = metrics.get("thin_floors") or {}
     thinnest = floors.get("min_mm")
@@ -839,6 +852,8 @@ def evaluate(
                 rule = str(f.get("rule") or "")
                 if rule in skip_rules:
                     continue
+                if rule == "P006" and isinstance(min_mm, (int, float)) and min_mm >= floor - 0.02:
+                    continue  # exactly at the minimum, which printlint rounds down
                 sev = "error" if (f.get("severity") == "error" and rule in strict_rules) else "warning"
                 _finding(
                     findings,

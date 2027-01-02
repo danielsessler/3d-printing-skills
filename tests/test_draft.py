@@ -142,7 +142,9 @@ def test_view_from_below_shows_what_a_desk_hides(tmp_path):
         return int(((tile[..., 0] - tile[..., 2]) > 80).sum())
 
     assert orange() == 0
-    assert orange(below=True) > 1000
+    assert orange(view="below") > 1000
+    with pytest.raises(ValueError, match="view must be"):
+        orange(view="sideways")
 
 
 def test_marks_can_reach_beyond_the_part(tmp_path):
@@ -166,9 +168,10 @@ def test_ideas_that_differ_inside_can_be_shown_whole_and_cut_open(tmp_path):
 
 
 def test_things_keep_their_colour_and_bought_ones_stand_out():
-    colors = _colors(["board"], ["desk", "screen", "desk", "keyboard"])
-    assert len(set(colors.values())) == 4
-    assert colors == _colors(["board", "board"], ["desk", "screen", "keyboard"])
+    colors = _colors([""], ["board"], ["desk", "screen", "desk", "keyboard"])
+    assert len(set(colors.values())) == 5
+    assert colors == _colors(["", ""], ["board", "board"], ["desk", "screen", "keyboard"])
+    del colors[""]
     entries = [(c, n) for n, c in colors.items()]
     assert [text for _, _, text in _legend([*entries, *entries], 2000)[0]] == ["board", "desk", "screen", "keyboard"]
     assert len(_legend(entries, 90)) > 1
@@ -272,3 +275,87 @@ def test_cookbook_recipes_for_shapes_and_test_pieces_work(tmp_path, monkeypatch)
     for name in ("part.stl", "test/test_fit.stl", "test/rings.stl"):
         facts = analyze_mesh(load_mesh(tmp_path / name))
         assert facts["watertight"] and facts["overhang"]["area_mm2"] == 0, name
+
+
+def test_cable_follows_its_points():
+    import math
+
+    from threedps.helpers import as_mesh, cable
+
+    straight = cable([(0, 0, 0), (0, 0, 50)], 4)
+    assert straight.volume == pytest.approx(math.pi * 4 * 50, rel=0.01)
+    bent = as_mesh(cable([(0, 0, 0), (40, 0, 0), (40, 30, 0), (40, 30, -20)], 4))
+    assert bent.is_volume
+    assert np.allclose(bent.bounds, [[0, -2, -20], [42, 32, 2]], atol=0.2)
+    with pytest.raises(ValueError, match="differ"):
+        cable([(0, 0, 0), (0, 0, 0)], 4)
+
+
+def test_much_smaller_ideas_are_enlarged(tmp_path):
+    def orange(column):
+        picture = np.asarray(Image.open(tmp_path / "ideas.jpg").crop((16 + column * 352, 100, 356 + column * 352, 500))).astype(int)
+        return int(((picture[..., 0] - picture[..., 2]) > 100).sum())
+
+    draw_ideas(tmp_path, [Idea("tiny", box(20, 20, 10)), Idea("big", box(100, 100, 50))])
+    assert orange(0) > 0.25 * orange(1)
+
+
+def test_pieces_keep_their_colour_whatever_their_order(tmp_path):
+    body, wheels = box(40, 20, 10), at(cylinder(10, 4), 0, 0, 12)
+    chosen = _colors(["body", "wheels"], [], ["hand"], None, {"wheels": "black", "hand": "tan"})
+    assert max(chosen["wheels"]) < 90 < max(chosen["hand"])
+    draw_draft(tmp_path, {"wheels": wheels, "body": body}, color="red", colors={"wheels": "black"})
+    first, second = (i["color"] for i in _scene(tmp_path / "draft.html")["items"])
+    assert max(first) < 0.4 and second[0] > 2 * second[1]
+    with pytest.raises(ValueError, match="none of: body"):
+        draw_draft(tmp_path, {"body": body}, colors={"lid": "red"})
+
+
+def test_turned_shapes():
+    import math
+
+    from threedps.helpers import turned
+
+    cone = turned([(10, 0), (0, 30)])
+    assert cone.volume == pytest.approx(math.pi * 100 * 30 / 3, rel=0.01)
+    axle = turned([(20, 0), (20, 5), (8, 17), (8, 23), (20, 35), (20, 40)])
+    assert np.allclose([axle.bounding_box().size.X, axle.bounding_box().size.Z], (40, 40))
+    with pytest.raises(ValueError, match="negative"):
+        turned([(-1, 0), (5, 5)])
+
+
+def test_letter_is_not_doubled_and_bought_things_do_not_count_as_printed_size(tmp_path, monkeypatch):
+    from PIL import ImageDraw
+
+    written = []
+    original = ImageDraw.ImageDraw.text
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", lambda self, xy, text, *a, **k: (written.append(text), original(self, xy, text, *a, **k))[1])
+    ideas = [
+        Idea("A  Hook", box(10, 10, 10), bought={"board": box(200, 200, 20)}),
+        Idea("B: Cup", box(20, 20, 20)),
+        Idea("C-clamp", box(20, 20, 20)),
+        Idea("A frame", box(20, 20, 20)),
+    ]
+    draw_ideas(tmp_path, ideas)
+    assert {"A  Hook", "B  Cup", "C  C-clamp", "D  A frame"} <= set(written)
+    assert "10 × 10 × 10 mm printed" in written
+
+
+def test_flat_artwork_with_holes_and_top_view(tmp_path):
+    from shapely.geometry import Point
+
+    from threedps.helpers import as_mesh, flat
+
+    ring = Point(0, 0).buffer(20).difference(Point(0, 0).buffer(19))
+    two = ring.union(Point(50, 0).buffer(5))
+    solid = flat(two, 12)
+    assert as_mesh(solid).is_volume and solid.volume == pytest.approx(two.area * 12)
+    assert (solid + box(5, 5, 5)).volume > solid.volume
+    with pytest.raises(ValueError, match="polygon"):
+        flat(Point(0, 0), 5)
+    draw_draft(tmp_path, {"cutter": solid}, around={"dough": at(box(60, 60, 5), -30, -30, -5)}, view="top")
+    picture = np.asarray(Image.open(tmp_path / "draft.jpg").crop((16, 82, 508, 574))).astype(int)
+    hit = ((picture[..., 0] - picture[..., 2]) > 100)
+    rows, columns = np.where(hit.any(axis=1))[0], np.where(hit.any(axis=0))[0]
+    # Seen from the top the 40 mm ring is as high as it is wide.
+    assert np.ptp(columns) / np.ptp(rows) == pytest.approx(75 / 40, rel=0.08)

@@ -12,7 +12,7 @@ from typing import Any
 
 from . import __version__
 from .data import STRENGTHS
-from .draft import FRONTS
+from .draft import FRONTS, VIEWS
 from .paths import IMPROVEMENT_MODES
 
 
@@ -349,7 +349,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     from . import paths as pths
     from .brief import save_brief
     from .report import BUDGET_FIELDS, combine_pieces, render_combined, render_summary
-    from .verify import verify_model
+    from .verify import slice_together, verify_model
 
     config = pths.load_config()
     # The same file given twice is a piece that is printed twice.
@@ -411,6 +411,20 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             return 2
 
     combined = combine_pieces(reports, limits) if several else None
+    if combined and all(r.get("slice") and not r["slice"].get("failed") for r in reports):
+        try:
+            combined["print_file"] = slice_together(
+                [model for model, _, brief, _ in jobs for _ in range(brief["quantity"] * copies[str(model)])],
+                jobs[0][2],
+                config,
+                jobs[0][1].with_name("all-pieces"),
+                supports=any(r["slice"].get("supports_enabled") for r in reports),
+                backend=args.slicer,
+                timeout=args.timeout,
+            )
+        except Exception as exc:
+            # Every piece has its own checked print file, so this one is only a convenience.
+            combined["print_file_error"] = str(exc)
     if args.json:
         _print_json({"pieces": reports, "combined": combined} if combined else reports[0])
     else:
@@ -496,7 +510,7 @@ def _cmd_preview(args: argparse.Namespace) -> int:
             if args.cut:
                 raise ValueError("--cut works with one file; draw the chosen idea on its own")
             ideas = [Idea(label, model, around=around) for label, model in zip(labels, models)]
-            result = draw_ideas(folder, ideas, title=args.title or "Ideas", front=args.front, below=args.below)
+            result = draw_ideas(folder, ideas, title=args.title or "Ideas", front=args.front, view=args.view)
         else:
             result = draw_draft(
                 folder,
@@ -505,7 +519,7 @@ def _cmd_preview(args: argparse.Namespace) -> int:
                 around=around,
                 cut=args.cut,
                 front=args.front,
-                below=args.below,
+                view=args.view,
             )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -812,7 +826,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--with", dest="around", action="append", type=_named_file_arg, default=[], metavar="NAME=FILE", help="Stand-in for something the part is used with; repeatable")
     p.add_argument("--cut", type=_axis_position_arg, metavar="AXIS=MM", help="Also show the part cut open, e.g. x=20")
     p.add_argument("--front", choices=FRONTS, default="-y", help="Side the user looks at (default -y); write --front=-x for negative axes")
-    p.add_argument("--below", action="store_true", help="Look from underneath, for parts under a desk or shelf")
+    p.add_argument("--view", choices=list(VIEWS), default="above", help="below: from underneath, for parts under a desk or shelf; top or straight: for flat things")
     p.add_argument("--out", help="Output folder (default: <file-dir>/3dps-output/<stem>/, or .../ideas/ for several files; git-ignored)")
     p.add_argument("--title")
     p.add_argument("--json", action="store_true")

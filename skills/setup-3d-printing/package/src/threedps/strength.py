@@ -26,7 +26,7 @@ def compare_strengths(
 
     Uses slices when all of them work and estimates otherwise, never a mix.
     """
-    from .verify import overhang_limit_deg, resolve_context
+    from .verify import overhang_limit_deg, resolve_context, slice_options
 
     prepared = brief if "_explicit_fields" in brief else normalize_brief(brief)
     effective = apply_config_defaults(prepared, config)
@@ -37,7 +37,7 @@ def compare_strengths(
     mesh = load_mesh(path)
     metrics = analyze_mesh(mesh, overhang_limit_deg=limit, nozzle_mm=nozzle)
     supports = bool(effective.get("supports_allowed")) and float(metrics["overhang"]["area_mm2"]) > 1.0
-    slicer = config.get("slicer") if isinstance(config.get("slicer"), dict) else {}
+    options = slice_options(effective, config, supports=supports)
 
     levels = [{"strength": name, "perimeters": walls, "infill_pct": infill} for name, (walls, infill) in STRENGTHS.items()]
     problem = None if slice_enabled else "slicing disabled for this run"
@@ -49,19 +49,8 @@ def compare_strengths(
                 stl,
                 Path(tmp) / level["strength"],
                 backend=slicer_backend or effective.get("slicer") or "auto",
-                config=config,
-                material_key=material_key,
-                printer_name=effective.get("printer"),
-                nozzle_mm=nozzle,
-                layer_height_mm=layer,
-                supports_enabled=supports,
-                perimeters=level["perimeters"],
-                infill_pct=level["infill_pct"],
-                infill_pattern=preset.get("infill_pattern"),
-                bed_type=slicer.get("bed_type"),
-                overhang_limit_deg=limit,
-                flow_multiplier=float((effective.get("calibration_overrides") or {}).get("flow_multiplier") or 1.0),
                 timeout=timeout,
+                **{**options, "perimeters": level["perimeters"], "infill_pct": level["infill_pct"]},
             )
             if not result.get("available", True) or result.get("failed") or result.get("total_g") is None:
                 problem = result.get("error") or "the slicer reported no weight"
@@ -124,6 +113,9 @@ def render_strengths(result: dict[str, Any]) -> str:
         )
     if not any("current" in line for line in lines):
         lines.append(f"  Current setting: {current['perimeters']} walls, {current['infill_pct']:g}% infill (from the use case)")
+    grams = [level["grams"] for level in result["levels"]]
+    if max(grams) < 1.05 * min(grams):
+        lines.append("  No real difference: the part is nearly all thin walls. Leave the table out and keep the current setting.")
     if result["not_sliced"]:
         lines.append(f"Weights are usually within 15%; only a slice can compare the times. Not sliced: {result['not_sliced']}")
     return "\n".join(lines)

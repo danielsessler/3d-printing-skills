@@ -47,7 +47,7 @@ Put every picture **in the chat**: inline if your interface can display images o
 Use the shared environment created by `setup-3d-printing` (default `~/.local/share/3d-printing-skills/venv`, or `$THREEDPS_VENV`). Check with:
 
 ```bash
-<venv>/bin/3dps doctor --require 0.5.0
+<venv>/bin/3dps doctor --require 0.6.0
 ```
 
 If `doctor` rejects `--require` or reports `engine_version` as too old, the engine is older than this skill: re-run `setup-3d-printing`'s `scripts/setup.py` before continuing.
@@ -59,7 +59,7 @@ Inside generated scripts the helper library is importable as `threedps.helpers` 
 
 ## 1. Intake — build a print brief
 
-Reuse anything the user already said, and look up sizes of known products yourself. For an unnamed product draw a typical one, say so, and ask for the model. Sketch the ideas in your **first reply** whenever you can, and ask your questions below the picture. Ask first only when you could not even sketch without the answer, such as what the part is for. Find out **where it will stand or hang and from which side it is reached**: on a shelf, in a drawer, under a desk. With the ideas, ask only what decides between them or changes the overall size; leave everything else for the draft. Fill other gaps with defaults and list them in `brief.assumptions`.
+Reuse anything the user already said, and look up sizes of known products yourself. For an unnamed product draw a typical one, say so, and ask for the model. Sketch the ideas in your **first reply** whenever you can, and ask your questions below the picture. Is there a deadline, or does someone else print it? Settle that first, because it rules out slow prints and second attempts. Otherwise ask first only when you could not even sketch without the answer, such as what the part is for. Find out **where it will stand or hang and from which side it is reached**: on a shelf, in a drawer, under a desk. With the ideas, ask only what decides between them or changes the overall size; leave everything else for the draft. Fill other gaps with defaults and list them in `brief.assumptions`.
 
 If exact sizes are missing, ask for a photo taken straight on with a ruler beside the object, which most people find easier than calipers. Ask for the outline too: "9 cm wide" can be round or square. Published sizes are outer sizes; the one that decides the fit, such as the thickness of a grip, usually has to be measured.
 
@@ -75,9 +75,11 @@ What the brief needs by the time you build (fields of `brief.json`):
 - **Material/time/cost budget?** → `max_material_g`, `max_time_min`, `max_cost` (also set `material_cost_per_g` or config `defaults.price_per_g`, otherwise cost budget is unverified/CAUTION), `efficiency_priority` (`strength_per_gram`, `balanced`, `material`, `time`), `coupon_requested` (coupon material/time counts toward the job budget; sliced actual when a slicer is available).
 - **Minimum material / cut-outs?** Ask when the user wants to save material or the part has wide, thin plates: *"Do you want minimum material? If yes, what cut-out shape should I use: organic (Voronoi), hexagonal, circle, or square?"* Set `minimize_material: true` and `cutout_shape` (default recommendation: `organic` Voronoi-style; aliases like `hexagonal`/`voronoi` are accepted and normalized). If no, leave `minimize_material: false`. Say up front that cut-outs mainly help wide, thin plates: a thick part is already mostly sparse infill inside, so cut-outs there use more plastic. Keep a **stability bias** (sturdier rather than barely strong) and the use-case strength floors.
 - **Both rough and heavy?** When two use cases fit, take the one with the higher walls and infill, and the material of the rougher one.
-- **Safety category?** → `safety_category` (`none`, `food`, `child`, `medical`, `mains`, `pressure`, `overhead`, `safety-critical`). If non-none or a gated use case, tell the user clearly that the print cannot be certified and required testing/professional input. Use `overhead` for anything heavy above people, and `child` for things made for children and for closures that must keep them away from something dangerous; say with the ideas that a printed lid is not a tested child lock.
+- **Safety category?** → `safety_category` (`none`, `food`, `child`, `medical`, `mains`, `pressure`, `overhead`, `safety-critical`). If non-none or a gated use case, tell the user clearly that the print cannot be certified and required testing/professional input. Use `overhead` for anything heavy above people and anything that could fall from a balcony or window, and `child` for things made for children and for closures that must keep them away from something dangerous; say with the ideas that a printed lid is not a tested child lock.
 
 ## 2. Ideas — the user picks
+
+**Look things up first** when the part touches an animal, a plant, food, health or a child: what harms them, and what has proven to work. Five minutes of reading can rule out an idea that looks good.
 
 Do not fall in love with the first solution. Before detailing anything, sketch **up to four clearly different solutions** and show them in one picture.
 
@@ -85,9 +87,10 @@ Do not fall in love with the first solution. Before detailing anything, sketch *
 - **Different principle, not different decoration.** Vary how it holds (cup, cradle, clip, hang, magnet, strap), how it mounts, which way the object sits, one piece or several, or whether a bought part does the hard work. Include the simplest thing that could work and, if you have one, an unusual idea.
 - **Four is the limit, not a target.** Show two or three when that is all that is worth comparing. Never pad with weak variants. When the solution is clear, or you cannot think of a real alternative, say so in one line and go straight to the draft.
 - **Keep them small and rough**: a few boxes and cylinders each, minutes of work. No fillets, hooks in detail, tolerances or checks.
-- **Ask of each idea: does it really do what the user wanted**, also when it is tipped, dropped or used wrongly? A sketch that fails at that is not an option.
+- **Ask of each idea: does it really do what the user wanted**, also when it is tipped, dropped, used wrongly, or when the object is taken out? A sketch that fails at that is not an option.
 - **For something decorative the shape is the idea**, so give it more time: look for a story, a pattern from nature or an effect with light, and vary that. `vase` draws free-form bodies. Pass the `color` the user wants.
-- **Show them in use**: add simple stand-ins for the object and what the part is attached to. If a desk, shelf or ceiling would hide the part, use `below=True` or draw only a piece of it.
+- **Show them in use**: add simple stand-ins for the object and what the part is attached to. If a desk, shelf or ceiling would hide the part, use `view="below"` or draw only a piece of it; for signs, cutters and other flat things use `view="top"`.
+- **Is the part only a tool** (a cutter, stamp, mould, stencil, jig)? Then the user judges the **result**: draw the cookie or the print as well, large and the right way round. The tool itself must be mirrored; check that twice.
 - **Things to buy** that belong to the solution (a board, a tube, a hook) go into `bought`, so they are not mistaken for printed parts or background. If a cheap ready-made product solves the whole problem, say so in one line.
 - **Several printed pieces** are a mapping such as `{"box": box_shape, "lid": lid}`: each gets its own shade and name. Draw a lid or door open when it matters.
 - **Ideas that differ on the inside** get a `cut=("x", 0)` as well; the whole part stays visible above it.
@@ -114,11 +117,11 @@ print(draw_ideas(Path(__file__).parent / "3dps-output", [
 ], title="Bottle holder: which direction?", front="+y"))
 ```
 
-It writes `ideas.jpg`. `front` is the side the user looks at. Fix every entry in `warnings`: it means things are drawn inside each other, which the picture hides. Ask the user to pick one, mix several, or reject them all. If they reject them, ask what bothers them and draw new ones.
+It writes `ideas.jpg` and adds the letters A to D itself. `front` is the side the user looks at. Fix every entry in `warnings`: it means things are drawn inside each other, which the picture hides. Ask the user to pick one, mix several, or reject them all. If they reject them, ask what bothers them and draw new ones.
 
 **No clear pick, but the answer leaves one idea?** ("No screws, and the pin has teeth.") Say which one it is and go on to the draft; the user still approves that.
 
-**"B, but…" is a pick with a condition.** Check first whether changing sizes can meet the condition at all. If not, say so and offer what does, such as another position, or go back to the ideas.
+**"B, but…" is a pick with a condition.** Check first whether changing sizes can meet the condition at all. If not, say so and offer what does, such as another position, or go back to the ideas. When the user names the solution themselves ("make it heavy instead"), draw that as the draft; you need no new ideas.
 
 **Go back to ideas when the principle is questioned.** "It will break", "too unstable" or "hard to use" about a draft means the idea may be wrong. Do not just make the same idea thicker: draw it again as A, next to real alternatives.
 

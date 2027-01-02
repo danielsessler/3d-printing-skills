@@ -106,3 +106,21 @@ def test_a_piece_printed_twice_is_verified_once(fixtures, tmp_path, capsys):
     assert len(data["pieces"]) == 1
     single = data["pieces"][0]["material_report"]["estimated"]
     assert data["combined"]["total_g"] == pytest.approx(2 * single["per_unit_g"], abs=0.02)
+
+
+def test_pieces_share_one_print_file_when_the_slicer_can(fixtures, tmp_path, capsys, monkeypatch):
+    import threedps.verify as V
+
+    calls = []
+
+    def fake(stl, out, *, more=None, **kwargs):
+        calls.append([stl.name if hasattr(stl, "name") else str(stl), *(p.name for p in more or [])])
+        out.mkdir(parents=True, exist_ok=True)
+        return {"available": True, "failed": False, "total_g": 5.0, "time_min": 10.0, "warnings": [], "artifact_3mf": str(out / "ready.3mf")}
+
+    monkeypatch.setattr(V, "slice_model", fake)
+    cube, thin = str(fixtures["cube"]), str(fixtures["thin_wall"])
+    main(["verify", cube, thin, cube, "--no-renders"])
+    out = capsys.readouterr().out
+    assert calls[-1] == ["cube.stl", "cube.stl", "thin_wall.stl"]
+    assert "One print file with all pieces: " in out and "all-pieces/ready.3mf" in out

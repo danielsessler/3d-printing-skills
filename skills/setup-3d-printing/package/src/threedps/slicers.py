@@ -1080,6 +1080,7 @@ def _slice_bambu_family(
     flow_multiplier: float = 1.0,
     command_prefix: list[str] | None = None,
     timeout: int = 180,
+    more: list[Path] | None = None,
 ) -> dict[str, Any]:
     index = ProfileIndex(profile_roots)
     machine = index.resolve(presets["machine"])
@@ -1145,7 +1146,9 @@ def _slice_bambu_family(
             str(out_dir),
             "--datadir",
             str(datadir),
+            *(["--arrange", "1"] if more else []),
             str(stl_path),
+            *(str(p) for p in more or []),
         ]
         t0 = time.time()
         try:
@@ -1425,8 +1428,12 @@ def slice_model(
     overhang_limit_deg: float = 45.0,
     flow_multiplier: float = 1.0,
     timeout: int = 180,
+    more: list[Path] | None = None,
 ) -> dict[str, Any]:
     """Slice a model headlessly. Returns a structured result.
+
+    more are further models for the same print file (Bambu Studio and OrcaSlicer
+    only); they are spread over as many plates as needed.
 
     - Configuration/usage problems return `available: False` with `failed: False`
       so verification stays static rather than blaming the model.
@@ -1577,6 +1584,7 @@ def slice_model(
                     flow_multiplier=flow_multiplier,
                     command_prefix=info.get("command_prefix") or pinned.get("command_prefix") or [],
                     timeout=timeout,
+                    more=more,
                 )
                 res = _finalize_staged_outputs(stage, out_path, res)
             finally:
@@ -1585,6 +1593,8 @@ def slice_model(
             res["backend_source"] = backend_source
             res["available"] = True
             return res
+        elif more:
+            return unavailable("several models in one print file need Bambu Studio or OrcaSlicer")
         else:
             for key in ("machine", "process", "filament"):
                 if not presets.get(key):
