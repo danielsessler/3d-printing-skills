@@ -310,6 +310,70 @@ def clearance_hole(part, nominal_mm: float, x: float, y: float, clearance_mm: fl
     return hole(part, nominal_mm + 2.0 * clearance_mm, x, y, **kwargs)
 
 
+def screw_hole(
+    part,
+    size: str,
+    x: float,
+    y: float,
+    *,
+    use: str = "clear",
+    depth: float | None = None,
+    z: float | None = None,
+    head: str | None = None,
+):
+    """Vertical hole for a metric screw such as "M3".
+
+    use: "clear" lets the screw pass, "pilot" lets it cut into the plastic, "insert" takes a
+    heat-set insert. depth and z work as in hole(). head="top" or "bottom" sinks a socket
+    head there; a head at the bottom leaves a small bridge, which prints without supports.
+    """
+    from .hardware import screw, screw_hole_diameter
+
+    entry = screw(size)
+    bbox = part.bounding_box()
+    out = hole(part, screw_hole_diameter(size, use), x, y, depth=depth, z=z)
+    if head is None:
+        return out
+    if head not in {"top", "bottom"}:
+        raise ValueError(f"head must be 'top' or 'bottom', got {head!r}")
+    sink = entry["head_h"] + 0.3
+    if sink >= float(bbox.max.Z - bbox.min.Z):
+        raise ValueError(f"The part is too thin to sink an {size} head ({sink:g} mm)")
+    if head == "top":
+        return hole(out, entry["counterbore"], x, y, z=float(bbox.max.Z) - sink)
+    return hole(out, entry["counterbore"], x, y, depth=sink)
+
+
+def nut_pocket(part, size: str, x: float, y: float, *, z: float, depth: float | None = None):
+    """Vertical six-sided pocket for a metric nut, from height z upward (default: as deep as the nut)."""
+    from .hardware import hex_corner_diameter, nut_across_flats, nut_pocket_depth
+
+    b = _b123d()
+    depth = _number(depth, "depth") if depth is not None else nut_pocket_depth(size)
+    radius = hex_corner_diameter(nut_across_flats(size)) / 2.0
+    corners = [(radius * math.cos(math.radians(60 * i)), radius * math.sin(math.radians(60 * i)), 0) for i in range(6)]
+    cutter = b.extrude(b.Face(b.Wire.make_polygon(corners, close=True)), amount=depth, dir=(0, 0, 1))
+    return part - _translate(cutter, _number(x, "x", positive=False), _number(y, "y", positive=False), _number(z, "z", positive=False))
+
+
+def traced(path: str | Path, *, gap: float = 0.5):
+    """Outline from `3dps trace photo` as a shapely polygon, gap mm larger all round.
+
+    Cut a pocket with it: part - at(flat(traced("pliers.outline.json"), 12), x, y, z).
+    """
+    from .trace import load_outline
+
+    return load_outline(path)[1].buffer(_number(gap, "gap", allow_zero=True))
+
+
+def export_assembled(pieces: dict[str, Any], folder: str | Path) -> list[Path]:
+    """One STL per part in its assembled position, for `3dps fit` and `3dps verify --assembled`.
+
+    pieces maps names to shapes that are already placed as they will be used.
+    """
+    return [export_part(shape, Path(folder) / f"{name}.stl", do_seat=False) for name, shape in pieces.items()]
+
+
 def teardrop_hole(
     part,
     diameter: float,
@@ -563,6 +627,10 @@ __all__ = [
     "as_mesh",
     "hole",
     "clearance_hole",
+    "screw_hole",
+    "nut_pocket",
+    "traced",
+    "export_assembled",
     "teardrop_hole",
     "tray",
     "tray_lid",

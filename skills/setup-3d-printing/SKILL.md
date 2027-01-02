@@ -40,7 +40,7 @@ python3 <this-skill-dir>/scripts/setup.py --yes
 Check environment any time:
 
 ```bash
-<venv>/bin/3dps doctor --require 0.6.0
+<venv>/bin/3dps doctor --require 0.7.0
 ```
 
 ### 2. Detect what is installed
@@ -120,6 +120,8 @@ Calibration values in user config override built-in heuristics in `verify-print`
 - `shrinkage_pct` is recorded for reference only; it is not auto-applied to geometry.
 - Values are stored per material and nozzle (`petg@0.4`), defaulting to the workshop material and nozzle, so calibrate each filament separately. Older shared values still apply, except to a material other than the one they were tagged with.
 - Calibration values are range-validated (finite; clearance ≥ 0 mm; overhang in (0, 90]; flow > 0; shrinkage 0–100%) and require at least one value; garbage is rejected.
+
+**Print log**: `3dps log add` records how prints turned out, and later checks learn from it: gaps that fitted, problems and their fixes. It is one local file, `prints.json` in the data folder. Tell the user that it exists; `3dps log show` prints it and `3dps log remove <number>` deletes an entry. A value from `calibrate record` goes before the log.
 
 User config values (nozzle, layer height, bed, default material, price per gram) apply to brief fields that are not explicitly set.
 

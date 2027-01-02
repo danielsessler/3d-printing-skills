@@ -35,3 +35,7 @@ You can also run them manually in a fresh agent session; grade the final answer 
 | `14-split-and-improvements` | Improve | setup, verify-print, make-stl | split suggestion needs consent even in auto; savings reported; no extra report files |
 | `15-existing-parametric-edit` | Revise | make-stl, verify-print | edit source variable, re-export, re-verify; not mesh hacking |
 | `16-everyday-holder-strength` | Improve | verify-print, make-stl | everyday holder is `household`; user chooses strength from sliced numbers |
+| `17-parts-that-fit` | Verify | verify-print | declared gap is fine, modelled gap is not; measure it, do not trust the brief |
+| `18-learn-from-prints` | Learn | make-stl, verify-print | log result, fix and fit from one sentence, without an interrogation |
+| `19-trace-a-tool` | Design | make-stl | outline from a photo with thickness and a paper test, never invented |
+| `20-optimize-a-loaded-bracket` | Design | make-stl | `topopt` is optional, needs consent, a sideways load and a load test |

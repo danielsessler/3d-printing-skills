@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, outcomes
 from .data import STRENGTHS
 from .draft import FRONTS, VIEWS
 from .paths import IMPROVEMENT_MODES
@@ -379,6 +379,15 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             return 2
         jobs.append((model, out_dir, brief, is_new))
 
+    assembly = None
+    if args.assembled:
+        from .fits import check_files
+
+        assembly = check_files(args.assembled, jobs[0][2]["clearances"], [*args.slide, *args.turn])
+    elif args.slide or args.turn:
+        print("error: --slide and --turn need the parts in their assembled position; add --assembled", file=sys.stderr)
+        return 2
+
     limits = {field: jobs[0][2].get(field) for field in BUDGET_FIELDS}
     if any({field: brief.get(field) for field in BUDGET_FIELDS} != limits for _, _, brief, _ in jobs):
         print("error: the pieces have briefs with different budgets; pass one --brief for the whole job", file=sys.stderr)
@@ -404,6 +413,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                     slice_enabled=not args.no_slice,
                     slicer_backend=args.slicer,
                     timeout=args.timeout,
+                    assembly=assembly if index == 0 else None,
                 )
             )
         except Exception as exc:
@@ -437,6 +447,138 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         return 2
     if verdict.startswith("CAUTION"):
         return 1
+    return 0
+
+
+def _slide_arg(text: str) -> dict[str, Any]:
+    match = re.fullmatch(r"([^=]+)=([xyzXYZ]):(-?\d+(?:\.\d+)?)", text)
+    if not match:
+        raise argparse.ArgumentTypeError(f"expected PART=AXIS:MM, such as lid=z:20, got {text!r}")
+    return {"kind": "slide", "part": match[1], "axis": match[2].lower(), "amount": float(match[3])}
+
+
+def _turn_arg(text: str) -> dict[str, Any]:
+    number = r"-?\d+(?:\.\d+)?"
+    match = re.fullmatch(rf"([^=]+)=([xyzXYZ]):({number})@({number}),({number}),({number})", text)
+    if not match:
+        raise argparse.ArgumentTypeError(f"expected PART=AXIS:DEGREES@X,Y,Z, such as door=x:110@0,10,5, got {text!r}")
+    return {"kind": "turn", "part": match[1], "axis": match[2].lower(), "amount": float(match[3]), "point": [float(match[i]) for i in (4, 5, 6)]}
+
+
+def _cmd_fit(args: argparse.Namespace) -> int:
+    from .brief import load_brief
+    from .fits import check_files, render_assembly
+
+    clearances = load_brief(args.brief)["clearances"] if args.brief else []
+    result = check_files(args.file, clearances, [*args.slide, *args.turn])
+    if args.json:
+        _print_json(result)
+    else:
+        print(render_assembly(result))
+        if not result["joints"]:
+            print("No joint was measured: name its two parts and the axis in clearances[] of the brief (between, axis).")
+    severities = {f["severity"] for f in result["findings"]}
+    return 2 if "error" in severities else 1 if severities else 0
+
+
+def _points_arg(text: str) -> list[tuple[float, float]]:
+    try:
+        points = [(float(x), float(y)) for x, y in (pair.split(",") for pair in text.split())]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected points such as '10,40 60,40 60,90', got {text!r}") from exc
+    if len(points) < 3:
+        raise argparse.ArgumentTypeError("an area needs at least three points")
+    return points
+
+
+def _cmd_trace(args: argparse.Namespace) -> int:
+    from . import paths as pths
+    from . import trace
+
+    if args.trace_action == "photo":
+        result = trace.trace_photo(
+            args.photo,
+            out=args.out,
+            names=args.name,
+            thickness_mm=args.thickness,
+            round_edge=args.round,
+            camera_height_mm=args.camera,
+            ruler_mm=args.ruler,
+            add=args.add,
+            remove=args.remove,
+            sensitivity=args.sensitivity,
+        )
+        if args.json:
+            _print_json(result)
+            return 0
+        for item in result["objects"]:
+            print(f"{item['name']}: {item['length_mm']:g} × {item['width_mm']:g} mm → {item['file']}")
+        for warning in result["warnings"]:
+            print(f"warning: {warning}")
+        print(f"Check the red line in {result['picture']}")
+        return 0
+    out = Path(args.out)
+    if out.parent.name == pths.OUTPUT_DIR_NAME:
+        pths.prepare_output_dir(out.parent)
+    if args.trace_action == "mat":
+        written = trace.write_mat(out, args.paper)
+    else:
+        written = trace.write_fit_sheet(args.outline, out, gaps=args.gap, paper=args.paper)
+    print(f"Wrote {written}. Print it at 100 % and measure the 100 mm line")
+    return 0
+
+
+def _cmd_hardware(args: argparse.Namespace) -> int:
+    from .hardware import hardware, render_hardware
+
+    if args.json:
+        _print_json(hardware())
+    else:
+        print(render_hardware(args.name))
+    return 0
+
+
+def _cmd_log(args: argparse.Namespace) -> int:
+    from . import outcomes
+    from .paths import default_output_dir
+    from .report import load_previous
+
+    if args.log_action == "add":
+        report = None
+        if args.file:
+            model = Path(args.file).resolve()
+            report = load_previous(default_output_dir(model), model)
+            if report is None:
+                print(f"note: no verify report for {model.name}, so only the workshop's material and nozzle are logged", file=sys.stderr)
+        record = outcomes.add_record(
+            result=args.result,
+            report=report,
+            part=args.name or (Path(args.file).stem if args.file and not (report and report["brief"].get("name")) else None),
+            problems=args.problem,
+            solved=args.solved,
+            fix=args.fix,
+            fits=args.fit,
+            notes=args.notes,
+            material=args.material,
+            nozzle_mm=args.nozzle,
+        )
+        if args.json:
+            _print_json(record)
+        else:
+            print(f"Logged print {record['id']}: {record['part'] or 'unnamed'} · {record['conditions']['material']} · {record['result']}")
+            for fit in record["fits"]:
+                if fit["result"] == "good":
+                    print(f"Learned: {fit['gap_mm']:g} mm per side gives a good {fit['kind']} fit with this material and nozzle")
+        return 0
+    if args.log_action == "remove":
+        record = outcomes.remove_record(args.number)
+        print(f"Removed print {record['id']} and what was learned from it")
+        return 0
+    records = outcomes.load_records()
+    if args.json:
+        _print_json(records)
+    else:
+        print(outcomes.render_log(records, material=args.material))
     return 0
 
 
@@ -737,6 +879,11 @@ def _cmd_mesh(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_motion_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--slide", action="append", type=_slide_arg, default=[], metavar="PART=AXIS:MM", help="Try to slide a part from its assembled position, e.g. lid=z:20; repeatable")
+    parser.add_argument("--turn", action="append", type=_turn_arg, default=[], metavar="PART=AXIS:DEG@X,Y,Z", help="Try to turn a part around an axis through a point, e.g. door=x:110@0,10,5; repeatable")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="3dps", description="Shared engine for 3D-printing agent skills.")
     parser.add_argument("--version", action="version", version=f"3dps {__version__}")
@@ -808,9 +955,72 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--material")
     p.add_argument("--printer")
     p.add_argument("--strength", choices=list(STRENGTHS), help="Override the brief's strength for this run")
+    p.add_argument("--assembled", nargs="+", metavar="FILE", default=[], help="All parts placed as they will be assembled: measures the declared fits and looks for collisions")
+    _add_motion_args(p)
     p.add_argument("--json", action="store_true")
     p.add_argument("--verbose", action="store_true")
     p.set_defaults(func=_cmd_verify)
+
+    p = sub.add_parser("fit", help="Measure the gaps between parts that are placed as assembled, and try their movements.")
+    p.add_argument("file", nargs="+", help="One STL or STEP file per part, all in the assembled position; the file name is the part's name")
+    p.add_argument("--brief", help="brief.json whose clearances name their parts (between) and direction (axis)")
+    _add_motion_args(p)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_fit)
+
+    p = sub.add_parser("trace", help="Trace the outline of a real object from a photo on a printed sheet.")
+    trace_sub = p.add_subparsers(dest="trace_action", required=True)
+    q = trace_sub.add_parser("mat", help="Write the sheet to print and photograph.")
+    q.add_argument("--paper", choices=["a4", "letter", "a3", "tabloid"], default="a4")
+    q.add_argument("--out", default="3dps-output/trace-sheet.pdf")
+    q.set_defaults(func=_cmd_trace)
+    q = trace_sub.add_parser("photo", help="Turn a photo of objects on the sheet into outline files.")
+    q.add_argument("photo", help="JPG or PNG, straight from the camera: it holds the focal length")
+    q.add_argument("--name", action="append", help="Name per object, from left to right; repeat once per object")
+    q.add_argument("--thickness", type=float, metavar="MM", help="How thick the objects are as they lie there; corrects their size")
+    q.add_argument("--round", action="store_true", help="The sides are round, like a handle or a bottle, and not upright")
+    q.add_argument("--camera", type=float, metavar="MM", help="Distance from the sheet to the camera, when the photo does not hold it")
+    q.add_argument("--ruler", type=float, default=100.0, metavar="MM", help="Measured length of the 100 mm line on the printed sheet")
+    q.add_argument("--add", action="append", type=_points_arg, metavar="'X,Y X,Y X,Y'", help="Area that belongs to an object, in mm from the grid of the picture; repeatable")
+    q.add_argument("--remove", action="append", type=_points_arg, metavar="'X,Y X,Y X,Y'", help="Area that does not, such as a shadow; repeatable")
+    q.add_argument("--sensitivity", type=float, default=25.0, help="Lower finds lighter objects, higher ignores more shadow (default 25)")
+    q.add_argument("--out", help="Folder for the outline files (default: beside the photo)")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=_cmd_trace)
+    q = trace_sub.add_parser("sheet", help="Write outlines at true size, to try the object on paper first.")
+    q.add_argument("outline", nargs="+", help="*.outline.json from `3dps trace photo`")
+    q.add_argument("--gap", action="append", type=float, metavar="MM", help="Gap to draw around the object; repeatable (default 0.5 and 1)")
+    q.add_argument("--paper", choices=["a4", "letter", "a3", "tabloid"], default="a4")
+    q.add_argument("--out", default="3dps-output/fit-sheet.pdf")
+    q.set_defaults(func=_cmd_trace)
+
+    p = sub.add_parser("hardware", help="Hole and pocket sizes for screws, nuts, heat-set inserts and bearings.")
+    p.add_argument("name", nargs="?", help="Such as M3 or 608 (default: all)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_hardware)
+
+    p = sub.add_parser("log", help="Log how prints turned out; later checks learn from it. Stays on this computer.")
+    log_sub = p.add_subparsers(dest="log_action", required=True)
+    q = log_sub.add_parser("add", help="Add a finished print.")
+    q.add_argument("file", nargs="?", help="The model that was printed; its last verify report supplies the settings")
+    q.add_argument("--result", required=True, choices=outcomes.RESULTS)
+    q.add_argument("--problem", action="append", choices=list(outcomes.PROBLEMS), help="What went wrong; repeatable")
+    q.add_argument("--solved", action="append", choices=list(outcomes.PROBLEMS), help="An earlier problem that did not come back; needs --fix")
+    q.add_argument("--fix", help="What was changed and helped")
+    q.add_argument("--fit", action="append", metavar="NAME=RESULT", help="How a fit turned out: good, tight or loose. NAME is a fit from the brief, or KIND:GAP such as sliding:0.25")
+    q.add_argument("--notes")
+    q.add_argument("--name", help="Name of the part")
+    q.add_argument("--material", help="Material that was really used, when it differs")
+    q.add_argument("--nozzle", type=float)
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=_cmd_log)
+    q = log_sub.add_parser("show", help="What worked so far, and the latest prints.")
+    q.add_argument("--material")
+    q.add_argument("--json", action="store_true")
+    q.set_defaults(func=_cmd_log)
+    q = log_sub.add_parser("remove", help="Remove a print and what was learned from it.")
+    q.add_argument("number", type=int)
+    q.set_defaults(func=_cmd_log)
 
     p = sub.add_parser("strength", help="Slice the part at light, normal and strong and compare grams and time.")
     p.add_argument("file", nargs="+", help="STL, 3MF, OBJ, PLY or STEP file; pass all pieces for their sum, and a piece twice when it is printed twice")
