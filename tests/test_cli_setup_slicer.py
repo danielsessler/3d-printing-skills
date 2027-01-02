@@ -51,9 +51,9 @@ def test_cli_verify_static_and_fail_codes(fixtures, tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report["verdict"] == "PASS (static)"
     rc2 = main(["verify", str(fixtures["overhang_t"]), "--out", str(tmp_path / "v2"), "--no-slice", "--no-preview", "--use-case", "household", "--material", "pla", "--json"])
-    assert rc2 == 2
+    assert rc2 == 3
     report2 = json.loads(capsys.readouterr().out)
-    assert report2["verdict"].startswith("FAIL")
+    assert report2["verdict"] == "NEEDS SUPPORTS"
     rc3 = main(["verify", str(fixtures["thin_wall"]), "--out", str(tmp_path / "v3"), "--no-slice", "--no-preview", "--use-case", "household", "--material", "pla", "--json"])
     assert rc3 == 2
     capsys.readouterr()

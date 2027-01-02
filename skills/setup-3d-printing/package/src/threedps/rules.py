@@ -13,6 +13,7 @@ from .data import STRENGTHS, material_info, materials, recommend_material, servi
 from .hardware import fit_adjustment_mm
 
 TIER_FAIL = "FAIL"
+TIER_SUPPORTS = "NEEDS SUPPORTS"
 TIER_CAUTION = "CAUTION — TEST FIRST"
 TIER_PASS = "PASS (static)"
 TIER_READY = "READY (sliced)"
@@ -67,7 +68,7 @@ def _finding(
     findings.append(
         {
             "id": fid,
-            "severity": severity,  # error | warning | info | gate
+            "severity": severity,  # error | decision | warning | info | gate
             "category": category,
             "message": message,
             "fix": fix,
@@ -663,13 +664,19 @@ def evaluate(
                 location=overhang.get("spots", [])[:3],
             )
         else:
+            undecided = brief.get("supports_allowed") is None
             _finding(
                 findings,
                 fid="SUP-002",
-                severity="error",
+                severity="decision" if undecided else "error",
                 category="supports",
-                message=f"Supports required: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°{patches}), but supports are not allowed by the brief (use-case policy: {preset.get('supports_policy')}).",
-                fix=o_fix + " Or confirm supports by setting brief.supports_allowed=true (material/time cost will be counted).",
+                message=f"Supports required: {overhang_area:.0f} mm² overhang beyond {overhang.get('limit_deg')}° (worst {overhang.get('worst_angle_deg')}°{patches}), "
+                + (
+                    f"about {est_support_g:.1f} g of support material. The user has not decided about supports yet."
+                    if undecided
+                    else f"but the brief rules supports out (use-case policy: {preset.get('supports_policy')})."
+                ),
+                fix=o_fix + " Or let the user decide on supports and record it in brief.supports_allowed (true or false).",
                 location=overhang.get("spots", [])[:3],
             )
         if supports_allowed and brief.get("cosmetic_priority") == "high":
@@ -1189,10 +1196,17 @@ def evaluate(
 
     # 9. Verdict, with what the assembled parts and earlier prints show
     findings.extend(extra_findings or [])
+    if slice_result is not None and not slice_failed and slice_result.get("supports_enabled"):
+        # Approved supports that are really in the print file are a cost, not an open problem.
+        for f in findings:
+            if f["id"] in {"SUP-001", "LINT-P007"} and f["severity"] == "warning":
+                f["severity"] = "info"
     has_error = any(f["severity"] == "error" for f in findings)
     has_warning = any(f["severity"] == "warning" for f in findings)
     if has_error:
         verdict = TIER_FAIL
+    elif any(f["severity"] == "decision" for f in findings):
+        verdict = TIER_SUPPORTS
     elif slice_result is not None and not slice_failed:
         verdict = TIER_CAUTION if (has_warning or safety_gate or slice_warnings) else TIER_READY
     elif safety_gate:
@@ -1234,6 +1248,7 @@ def evaluate(
         "findings": findings,
         "counts": {
             "errors": sum(1 for f in findings if f["severity"] == "error"),
+            "decisions": sum(1 for f in findings if f["severity"] == "decision"),
             "warnings": sum(1 for f in findings if f["severity"] == "warning"),
             "info": sum(1 for f in findings if f["severity"] == "info"),
             "gates": sum(1 for f in findings if f["severity"] == "gate"),

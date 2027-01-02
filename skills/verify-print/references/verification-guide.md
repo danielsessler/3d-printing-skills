@@ -6,8 +6,9 @@
 
 | Verdict | Exit | Rule |
 | --- | --- | --- |
-| `FAIL` | 2 | Any error finding: unreadable/broken mesh, bad winding/non-volume, bed overflow (not fixable by 90° rotation), floating components, body count mismatch, no bed contact, supports required but not allowed, walls below the nozzle on >1% of sampled wall area/samples or below the use-case floor on >2%, fit too tight, slice failed, budget exceeded (sliced) |
-| `CAUTION — TEST FIRST` | 1 | No errors, but warnings: supports allowed/costed (including `SUP-001` after a supported slice), long bridges, marginal walls, material not ideal, load along Z, service temp near limit, uncalibrated/declared fits, slicer warnings, heuristic/unverified budget overrun, slicer not reporting grams/time, failed thin-wall check, printlint error, safety gate (a ceiling, never a passing grade) |
+| `FAIL` | 2 | Any error finding: unreadable/broken mesh, bad winding/non-volume, bed overflow (not fixable by 90° rotation), floating components, body count mismatch, no bed contact, supports required but refused (`supports_allowed: false`), walls below the nozzle on >1% of sampled wall area/samples or below the use-case floor on >2%, fit too tight, slice failed, budget exceeded (sliced) |
+| `NEEDS SUPPORTS` | 3 | No errors, but supports are required and `supports_allowed` is `null`. Outranks every warning; slicing is skipped |
+| `CAUTION — TEST FIRST` | 1 | No errors, but warnings: supports approved but not sliced yet, long bridges, marginal walls, material not ideal, load along Z, service temp near limit, uncalibrated/declared fits, slicer warnings, heuristic/unverified budget overrun, slicer not reporting grams/time, failed thin-wall check, printlint error, safety gate (a ceiling, never a passing grade) |
 | `PASS (static)` | 0 | No errors/warnings, slicing not done (no slicer / `--no-slice`) or slice unavailable because presets/config failed validation. Does **not** mean "will print": fit/strength/time not verified |
 | `READY (sliced)` | 0 | Static pass + slice succeeded with validated real presets + G-code readback confirms requested supports/settings + measured grams/time reported + no warnings + whole-job totals within budget + no safety gate |
 
@@ -36,7 +37,7 @@ A safety gate always prevents READY and adds a `gate` finding. Unreadable files 
 
 ## printlint cross-check
 
-`printlint check` (MIT, pinned v0.7.0) runs with mapped printer/material profiles, nozzle, layer height and bed (non-STL inputs are linted from the normalized STL). Its failed findings are merged, de-duplicated only against the exact equivalent 3dps finding (e.g. P001 vs `MESH-001`, P005 vs `SUP-*` or a calibrated overhang limit). Profile limits: printlint natively models PLA/PETG/ABS/ASA/TPU; PA/PC fall back to PETG/ABS profiles with a note. Unsupported printer names use `generic` + explicit bed (Ender-3/Voron names map to their profiles). When the brief allows supports and the part needs them, printlint runs with `--supports`, so its overhang/island findings (P005/P007) become warnings. A printlint execution error is reported as `LINT-ERR` warning (CAUTION), never hidden; missing printlint is recorded as unavailable.
+`printlint check` (MIT, pinned v0.7.0) runs with mapped printer/material profiles, nozzle, layer height and bed (non-STL inputs are linted from the normalized STL). Its failed findings are merged, de-duplicated only against the exact equivalent 3dps finding (e.g. P001 vs `MESH-001`, P005 vs `SUP-*` or a calibrated overhang limit). Profile limits: printlint natively models PLA/PETG/ABS/ASA/TPU; PA/PC fall back to PETG/ABS profiles with a note. Unsupported printer names use `generic` + explicit bed (Ender-3/Voron names map to their profiles). When the part needs supports and the brief does not refuse them, printlint runs with `--supports`, so its overhang/island findings (P005/P007) become warnings. A printlint execution error is reported as `LINT-ERR` warning (CAUTION), never hidden; missing printlint is recorded as unavailable.
 
 ## Sliced verification
 

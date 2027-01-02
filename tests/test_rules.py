@@ -7,6 +7,7 @@ from threedps.rules import (
     TIER_FAIL,
     TIER_PASS,
     TIER_READY,
+    TIER_SUPPORTS,
     estimate_material,
     evaluate,
 )
@@ -54,14 +55,35 @@ def test_broken_mesh_fails(fixtures):
 
 def test_overhang_supports_policy(fixtures):
     metrics = _metrics(fixtures, "overhang_t")
-    not_allowed = normalize_brief({"use_case": "household", "material": "pla"})
-    r = evaluate(not_allowed, metrics)
+    base = {"use_case": "household", "material": "pla"}
+    undecided = evaluate(normalize_brief(base), metrics)
+    assert undecided["verdict"] == TIER_SUPPORTS
+    assert undecided["counts"]["errors"] == 0 and undecided["counts"]["decisions"] == 1
+    assert "not decided" in _ids(undecided)["SUP-002"]["message"]
+    gated = evaluate(normalize_brief({**base, "safety_category": "food"}), metrics)
+    assert gated["verdict"] == TIER_SUPPORTS
+    broken = evaluate(normalize_brief({**base, "bodies": 2}), metrics)
+    assert broken["verdict"] == TIER_FAIL  # a real error comes first
+    r = evaluate(normalize_brief({**base, "supports_allowed": False}), metrics)
     assert r["verdict"] == TIER_FAIL
     assert "SUP-002" in _ids(r)
     allowed = normalize_brief({"use_case": "household", "material": "pla", "supports_allowed": True})
     r2 = evaluate(allowed, metrics)
     assert "SUP-001" in _ids(r2)
-    assert r2["verdict"] == TIER_CAUTION  # supports costed, printable
+    assert r2["verdict"] == TIER_CAUTION  # approved, but not sliced yet
+
+
+def test_approved_supports_are_ready_after_a_clean_slice(fixtures):
+    metrics = _metrics(fixtures, "overhang_t")
+    raw = {"use_case": "household", "material": "pla", "supports_allowed": True}
+    sl = {"backend": "orcaslicer", "failed": False, "warnings": [], "total_g": 9.0, "time_min": 30.0, "supports_enabled": True}
+    r = evaluate(normalize_brief(raw), metrics, slice_result=sl)
+    assert r["verdict"] == TIER_READY, r["findings"]
+    assert _ids(r)["SUP-001"]["severity"] == "info"
+    assert evaluate(normalize_brief({**raw, "cosmetic_priority": "high"}), metrics, slice_result=sl)["verdict"] == TIER_CAUTION
+    assert evaluate(normalize_brief({**raw, "safety_category": "food"}), metrics, slice_result=sl)["verdict"] == TIER_CAUTION
+    missing = evaluate(normalize_brief(raw), metrics, slice_result={**sl, "supports_enabled": False})
+    assert missing["verdict"] == TIER_CAUTION  # the print file does not contain them
 
 
 def test_thin_wall_fails(fixtures):
@@ -225,3 +247,17 @@ def test_savings_tips_include_support_and_orientation(fixtures):
     r = evaluate(brief, metrics)
     tips = " ".join(r["material_report"]["savings_tips"])
     assert "Supports are estimated" in tips or "Orientation candidate" in tips
+
+
+def test_pieces_together_take_the_worst_verdict():
+    from threedps.report import combine_pieces
+
+    def piece(verdict):
+        estimated = {"total_g": 1.0, "time_min": 1.0}
+        return {"verdict": verdict, "material_report": {"estimated": estimated, "budget": {"material_cost_per_g": None}}}
+
+    def worst(*verdicts):
+        return combine_pieces([piece(v) for v in verdicts], {})["verdict"]
+
+    assert worst(TIER_READY, TIER_SUPPORTS, TIER_CAUTION) == TIER_SUPPORTS
+    assert worst(TIER_SUPPORTS, TIER_FAIL) == TIER_FAIL

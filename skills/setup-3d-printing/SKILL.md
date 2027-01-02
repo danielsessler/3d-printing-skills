@@ -40,7 +40,7 @@ python3 <this-skill-dir>/scripts/setup.py --yes
 Check environment any time:
 
 ```bash
-<venv>/bin/3dps doctor --require 0.7.0
+<venv>/bin/3dps doctor --require 0.8.0
 ```
 
 ### 2. Detect what is installed

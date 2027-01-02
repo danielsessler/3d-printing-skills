@@ -57,7 +57,8 @@ DEFAULT_BRIEF: dict[str, Any] = {
     "layer_height_mm": 0.2,
     "material": None,
     "material_cost_per_g": None,
-    "supports_allowed": False,
+    # None: nobody has decided yet. False is a refusal by the user.
+    "supports_allowed": None,
     "cosmetic_priority": "medium",
     "clearances": [],
     "moving_parts": [],
@@ -306,7 +307,8 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     data["quantity"] = _positive_int(data.get("quantity", 1), "quantity")
     data["bodies"] = _positive_int(data.get("bodies"), "bodies", allow_none=True)
 
-    data["supports_allowed"] = _parse_bool(data.get("supports_allowed", False), "supports_allowed")
+    if data["supports_allowed"] is not None:
+        data["supports_allowed"] = _parse_bool(data["supports_allowed"], "supports_allowed")
     data["coupon_requested"] = _parse_bool(data.get("coupon_requested", False), "coupon_requested")
     data["minimize_material"] = _parse_bool(data.get("minimize_material", False), "minimize_material")
     try:

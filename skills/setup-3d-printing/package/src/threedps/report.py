@@ -19,7 +19,8 @@ _AUTO_FIXABLE = {
 # These fixes may reorient the part, which changes strength across layers.
 _ORIENTATION_FIXES = {"BED-004", "BED-005"}
 BUDGET_FIELDS = ("max_material_g", "max_time_min", "max_cost")
-_SEVERITY_ORDER = {"error": 0, "gate": 1, "warning": 2, "info": 3}
+_SEVERITY_ORDER = {"error": 0, "decision": 1, "gate": 2, "warning": 3, "info": 4}
+_KINDS = {"error": "must_fix", "decision": "decide", "warning": "improve"}
 
 
 def load_previous(out_dir: Path, file_path: Path) -> dict[str, Any] | None:
@@ -61,7 +62,7 @@ def snapshot(report: dict[str, Any]) -> dict[str, Any]:
             "slicer": report["slice"].get("backend") if slice_ok else None,
         },
         "issues": {
-            f["id"]: f["message"] for f in report["findings"] if f["severity"] in {"error", "warning"}
+            f["id"]: f["message"] for f in report["findings"] if f["severity"] in _KINDS
         },
     }
 
@@ -152,7 +153,7 @@ def build_improvements(report: dict[str, Any], mode: str) -> list[dict[str, Any]
     material = report["material_report"]
     items: list[dict[str, Any]] = []
     for f in sorted(report["findings"], key=lambda x: _SEVERITY_ORDER.get(x["severity"], 9)):
-        if f["severity"] not in {"error", "warning"}:
+        if f["severity"] not in _KINDS:
             continue
         fid = f["id"]
         auto = mode == "auto" and fid in _AUTO_FIXABLE and not (loaded and fid in _ORIENTATION_FIXES)
@@ -160,7 +161,7 @@ def build_improvements(report: dict[str, Any], mode: str) -> list[dict[str, Any]
         items.append(
             {
                 "id": fid,
-                "kind": "must_fix" if f["severity"] == "error" else "improve",
+                "kind": _KINDS[f["severity"]],
                 "issue": f["message"],
                 "action": f.get("fix"),
                 "saves_g": support_g or None,
@@ -232,6 +233,9 @@ def render_summary(report: dict[str, Any], *, verbose: bool = False) -> str:
             f"Material: ~{estimated['total_g']} g, ~{estimated['time_min']} min for the whole job [estimated] "
             f"(per copy: part {estimated['part_g']} g, supports {estimated['support_g']} g; coupon {estimated['coupon_g']} g)"
         )
+
+    if sliced and sliced.get("supports_enabled"):
+        lines.append(f"Supports: approved and in the print file, about {estimated['support_g']} g per copy [estimated]; they are removed by hand and leave marks")
 
     if report["metrics"].get("unitless_format") and not report["brief"].get("size_mm"):
         size = " × ".join(f"{v:g}" for v in report["metrics"]["extents_mm"])
@@ -347,7 +351,7 @@ def combine_pieces(reports: list[dict[str, Any]], limits: dict[str, Any]) -> dic
         verdicts.append("FAIL")
     elif problems:
         verdicts.append("CAUTION — TEST FIRST")
-    ranks = ("FAIL", "CAUTION", "PASS", "READY")
+    ranks = ("FAIL", "NEEDS SUPPORTS", "CAUTION", "PASS", "READY")
     return {
         "verdict": min(verdicts, key=lambda v: next(i for i, rank in enumerate(ranks) if v.startswith(rank))),
         "basis": "sliced" if is_sliced else "estimated",
