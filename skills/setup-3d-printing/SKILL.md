@@ -40,7 +40,7 @@ python3 <this-skill-dir>/scripts/setup.py --yes
 Check environment any time:
 
 ```bash
-<venv>/bin/3dps doctor --require 0.4.0
+<venv>/bin/3dps doctor --require 0.5.0
 ```
 
 ### 2. Detect what is installed
@@ -106,7 +106,7 @@ The answer is cleared when a different printer is configured.
 
 ### 5. Optional calibration
 
-Recommend printing a coupon once for a new printer/material (especially fits, overhangs, bridging):
+Recommend printing a coupon once for a new printer/material, and say what it is for: a small test print that shows which gap fits well on this printer. Trying the loose peg is enough, no calipers needed.
 
 ```bash
 <venv>/bin/3dps coupon   # writes ./3dps-output/coupon.stl (git-ignored)

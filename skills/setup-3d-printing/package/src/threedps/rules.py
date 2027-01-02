@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from .brief import calibration_for, normalize_material
-from .data import material_info, materials, recommend_material, service_temp_c, use_case_info, uv_severity
+from .data import STRENGTHS, material_info, materials, recommend_material, service_temp_c, use_case_info, uv_severity
 
 TIER_FAIL = "FAIL"
 TIER_CAUTION = "CAUTION — TEST FIRST"
@@ -79,6 +79,13 @@ def wall_count(brief: dict[str, Any], preset: dict[str, Any]) -> int:
     if brief.get("efficiency_priority") in {"material", "time"}:
         return minimum
     return max(int(preset.get("recommended_perimeters", minimum)), minimum)
+
+
+def print_settings(brief: dict[str, Any], preset: dict[str, Any]) -> tuple[int, float]:
+    """Walls and infill to print with: the user's chosen strength, or the use-case preset."""
+    if brief.get("strength"):
+        return STRENGTHS[brief["strength"]]
+    return wall_count(brief, preset), float(preset.get("infill_pct", 15))
 
 
 def _effective_material(brief: dict[str, Any]) -> tuple[str, bool]:
@@ -833,8 +840,7 @@ def evaluate(
                 )
 
     # 7. Material settings + estimate
-    perimeters = wall_count(brief, preset)
-    infill_pct = float(preset.get("infill_pct", 15))
+    perimeters, infill_pct = print_settings(brief, preset)
     nozzle = float(brief.get("nozzle_mm", 0.4))
     quantity = int(brief.get("quantity", 1))
     coupon_requested = bool(brief.get("coupon_requested"))
@@ -872,7 +878,21 @@ def evaluate(
     )
     wall_saving: dict[str, Any] | None = None
     min_perimeters = int(preset.get("min_perimeters", 1))
-    if perimeters > min_perimeters and metrics.get("watertight"):
+    if brief.get("strength"):
+        floor_infill = float(preset.get("infill_pct", 15))
+        if perimeters < min_perimeters or infill_pct < floor_infill:
+            _finding(
+                findings,
+                fid="STR-001",
+                severity="warning",
+                category="strength",
+                message=(
+                    f"Chosen strength '{brief['strength']}' ({perimeters} walls, {infill_pct:g}% infill) is below the "
+                    f"{min_perimeters} walls, {floor_infill:g}% suggested for {brief.get('use_case')}."
+                ),
+                fix="Keep it if the user chose it, and test the part with its real load before relying on it.",
+            )
+    elif perimeters > min_perimeters and metrics.get("watertight"):
         thinner = estimate_material(
             metrics, material_key, nozzle_mm=nozzle, perimeters=min_perimeters, infill_pct=infill_pct
         )

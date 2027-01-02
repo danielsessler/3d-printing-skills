@@ -94,7 +94,7 @@ FIXTURES = {
     "15-existing-parametric-edit": _parametric_job,
 }
 # These depend on installed slicers, saved settings or a hand-made part.
-MANUAL_SETUP = {"01-no-slicer-setup", "11-preset-validation", "13-unneeded-material", "14-split-and-improvements"}
+MANUAL_SETUP = {"01-no-slicer-setup", "11-preset-validation", "13-unneeded-material", "14-split-and-improvements", "16-everyday-holder-strength"}
 
 
 def load_cases() -> list[dict[str, str]]:

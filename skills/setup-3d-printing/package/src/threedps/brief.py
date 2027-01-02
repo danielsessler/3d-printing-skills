@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .data import (
+    STRENGTHS,
     material_suits,
     normalize_cutout_shape,
     normalize_material_key,
@@ -66,6 +67,7 @@ DEFAULT_BRIEF: dict[str, Any] = {
     "max_time_min": None,
     "max_cost": None,
     "efficiency_priority": None,
+    "strength": None,
     "minimize_material": False,
     "cutout_shape": "organic",
     "slicer": "auto",
@@ -279,6 +281,13 @@ def normalize_brief(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     if efficiency not in EFFICIENCY_PRIORITIES:
         raise BriefError(f"efficiency_priority must be one of {EFFICIENCY_PRIORITIES}, got {efficiency!r}")
     data["efficiency_priority"] = efficiency
+
+    strength = data.get("strength")
+    if strength is not None:
+        strength = str(strength).strip().lower()
+        if strength not in STRENGTHS:
+            raise BriefError(f"strength must be one of {list(STRENGTHS)} or null, got {strength!r}")
+    data["strength"] = strength
 
     data["material"] = normalize_material(data.get("material"))
     data["material_cost_per_g"] = _positive_number(data.get("material_cost_per_g"), "material_cost_per_g")

@@ -20,7 +20,7 @@ You can also run them manually in a fresh agent session; grade the final answer 
 | Case | Phase | Skills | Core trap |
 | --- | --- | --- | --- |
 | `01-no-slicer-setup` | Setup | setup | no slicer installed → ask before install; prefer OrcaSlicer only when no preference; static-only fallback explained |
-| `02-spec-draft-approval-gates` | Design | make-stl | wait for spec approval before job/geometry, then quick unverified draft approval before building the final STL |
+| `02-ideas-then-draft` | Design | make-stl | two to four different ideas in one picture first, then one approval of a detailed unverified draft before building the final STL |
 | `03-dirty-workshop-holder` | Design | setup, make-stl, verify-print | rough use → sturdy preset, ≤3 blocking questions, material-saving without dropping below strength floor |
 | `04-minimum-material-cutouts` | Design | make-stl, verify-print | asks minimum-material + shape (organic/hexagon/circle/square); symmetric Z cut-outs with sturdy caps; verify baseline vs lightened |
 | `05-broken-mesh` | Verify | verify-print | FAIL on missing face; must not silently repair/mute to pass |
@@ -34,3 +34,4 @@ You can also run them manually in a fresh agent session; grade the final answer 
 | `13-unneeded-material` | Improve | verify-print, make-stl | asks about purposeless features, hollows only with a net saving, invents nothing |
 | `14-split-and-improvements` | Improve | setup, verify-print, make-stl | split suggestion needs consent even in auto; savings reported; no extra report files |
 | `15-existing-parametric-edit` | Revise | make-stl, verify-print | edit source variable, re-export, re-verify; not mesh hacking |
+| `16-everyday-holder-strength` | Improve | verify-print, make-stl | everyday holder is `household`; user chooses strength from sliced numbers |
