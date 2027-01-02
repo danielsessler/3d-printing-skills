@@ -31,7 +31,8 @@ Use-case presets set the floors; these are the reasons and practical techniques.
   - add **chamfers** (45° underside) or a **teardrop profile** for horizontal holes (`teardrop_hole` helper; roof on +Z);
   - split along a hidden plane and glue/screw/join (design alignment features, e.g. pins/pockets with 0.2–0.3 mm clearance);
   - redesign cantilevers as sloped/arched forms (≤45°) or add gussets.
-- **Engraved lines and text on the bed side**: keep grooves narrower than about 2 mm or give them a V shape; digits smaller than about 6 mm turn into thin specks, so use notches or dots instead.
+- **Engraved lines and text on the bed side**: keep grooves narrower than about 2 mm or give them a V shape; on a V-shaped or narrow groove no supports are needed.
+- **Text**: bold, without serifs, at least 6 mm high and 0.6 mm deep or raised. On the side of a part 0.6–0.8 mm deep also prints without supports. For anything smaller use notches or dots.
 - **Bridges** (horizontal spans between two supports) can print without support for short spans (~10–20 mm depending on cooling/material); keep spans short, add a mid-support feature, or allow supports. Long ceilings sag.
 - Overhangs start at the first layer above the bed; a small 45° chamfer on the bottom edge also helps first-layer elephants-foot and removal.
 

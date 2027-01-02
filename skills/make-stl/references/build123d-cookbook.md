@@ -92,6 +92,16 @@ export_part(pot.union(foot), "part.stl")
 - Keep the change of radius per mm of height below 1 (45°), so that it prints without supports; here it is about 0.4.
 - Openwork needs struts of at least 1.6 mm and openings with a pointed top.
 
+## Text
+
+```python
+from build123d import FontStyle, Rot, Text, extrude
+
+label = extrude(Text("Left", font_size=10, font_style=FontStyle.BOLD), amount=2)   # centred on X and Y
+top = box(60, 30, 6) - at(label, 30, 15, 6 - 0.6)                 # 0.6 mm deep in the top face
+front = box(60, 6, 30) - at(Rot(90, 0, 0) * label, 30, 0.6, 15)   # 0.6 mm deep, readable from -Y
+```
+
 ## Test pieces
 
 ```python

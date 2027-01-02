@@ -50,7 +50,7 @@ def test_comparison_falls_back_to_marked_estimates(fixtures):
     assert result["basis"] == "estimated" and grams == sorted(grams) and grams[0] < grams[-1]
     text = render_strengths(result)
     assert "strong  4 walls, 30% infill" in text.split("← current")[0].splitlines()[-1]
-    assert "exaggerate" in text
+    assert "Not sliced" in text and "min" not in text.split("Not sliced")[0].split("infill: ")[1]
 
 
 def test_comparison_never_mixes_slices_and_estimates(fixtures, monkeypatch):

@@ -125,5 +125,5 @@ def render_strengths(result: dict[str, Any]) -> str:
     if not any("current" in line for line in lines):
         lines.append(f"  Current setting: {current['perimeters']} walls, {current['infill_pct']:g}% infill (from the use case)")
     if result["not_sliced"]:
-        lines.append(f"Estimates exaggerate the differences and say nothing about time. Not sliced: {result['not_sliced']}")
+        lines.append(f"Weights are usually within 15%; only a slice can compare the times. Not sliced: {result['not_sliced']}")
     return "\n".join(lines)

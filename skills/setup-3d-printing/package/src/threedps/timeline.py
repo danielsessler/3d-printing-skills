@@ -22,7 +22,7 @@ HISTORY_NAME = "history.npz"
 IMAGE_STEM = "changes"
 
 _MAX_STEPS = 5
-_MAX_FACES = 30_000
+_MAX_FACES = 40_000
 _PANEL = 320
 _GAP = 14
 _MARGIN = 20
@@ -75,18 +75,31 @@ def _plain(text: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c))
 
 
-def _simplified(mesh):
-    """Lighter copy for drawing, or None when the part is too detailed."""
+def _lighter(mesh, max_faces: int, tolerances: tuple[float, ...] = (0.02, 0.1, 0.3, 0.6)):
+    """Coarser copy with at most max_faces when possible, otherwise the best attempt."""
     import manifold3d
     import trimesh
 
-    if len(mesh.faces) > 3000 and mesh.is_volume:
-        solid = manifold3d.Manifold(
-            manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
-        )
-        if solid.status() == manifold3d.Error.NoError:
-            raw = solid.simplify(0.02).to_mesh()
-            mesh = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3], np.asarray(raw.tri_verts))
+    if len(mesh.faces) <= min(max_faces, 3000) or not mesh.is_volume:
+        return mesh
+    solid = manifold3d.Manifold(
+        manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
+    )
+    if solid.status() != manifold3d.Error.NoError:
+        return mesh
+    best = mesh
+    for tolerance in tolerances:
+        raw = solid.simplify(tolerance).to_mesh()
+        best = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3], np.asarray(raw.tri_verts))
+        best.metadata["tolerance_mm"] = tolerance
+        if len(best.faces) <= max_faces:
+            break
+    return best
+
+
+def _simplified(mesh):
+    """Lighter copy for drawing, or None when the part is too detailed."""
+    mesh = _lighter(mesh, _MAX_FACES)
     return mesh if len(mesh.faces) <= _MAX_FACES else None
 
 
@@ -147,7 +160,8 @@ def _changed_faces(mesh, before) -> np.ndarray:
     import trimesh
 
     _, distance, _ = trimesh.proximity.closest_point(before, mesh.triangles_center + _alignment(mesh, before))
-    return distance > _CHANGED_MM
+    # A coarser copy moves the surface a little everywhere, which is not a change.
+    return distance > max(_CHANGED_MM, 2.5 * mesh.metadata.get("tolerance_mm", 0.0))
 
 
 def _record(steps: list[dict[str, Any]], mesh, snapshot: dict[str, Any], limit_deg: float) -> list[dict[str, Any]]:

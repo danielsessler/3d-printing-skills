@@ -74,3 +74,15 @@ def test_feature_on_one_side_does_not_mark_untouched_surfaces():
     after.apply_translation(-after.bounds[0])  # what export does
     centers = after.triangles_center[_changed_faces(after, before)]
     assert len(centers) and np.all(centers[:, 0] < 6)
+
+
+def test_detailed_models_still_get_a_picture(tmp_path):
+    from threedps.helpers import export_part, vase
+
+    part = tmp_path / "pot.stl"
+    for bumps in (40, 42):
+        pot = vase(lambda a, z: 40 + 0.8 * np.cos(np.radians(bumps * a)) * np.sin(z), 60, layer=0.5, steps=360)
+        assert len(pot.faces) > 90_000
+        export_part(pot, part)
+        report = _verify(part)
+        assert report["renders"], report.get("renders_error")

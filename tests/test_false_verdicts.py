@@ -463,3 +463,67 @@ def test_press_fit_may_overlap_and_loose_fit_does_not_nag(tmp_path):
     assert fits("loose", 0.1) == {"FIT-0": "error"}
     with pytest.raises(BriefError, match="press"):
         normalize_brief({"clearances": [{"name": "x", "kind": "sliding", "designed_mm": -0.05}]})
+
+
+def test_small_arches_print_without_supports_but_tips_and_big_holes_do_not():
+    """Found with openwork petals: 365 rounded tops of 1 mm added up to 381 mm² and a FAIL."""
+    import build123d as b
+    from threedps.helpers import as_mesh, at, box
+    from threedps.mesh import analyze_mesh
+
+    def facts(shape):
+        return analyze_mesh(as_mesh(shape), overhang_limit_deg=45)["overhang"]
+
+    def plate(diameter, n=5):
+        wall = box(100, 6, 30)
+        for i in range(n):
+            wall -= at(b.Rot(90, 0, 0) * b.Cylinder(diameter / 2, 20), 10 + 20 * i, 3, 15)
+        return wall
+
+    small, big = facts(plate(4)), facts(plate(12))
+    assert small["area_mm2"] == 0 and small["small_arch_area_mm2"] > 50
+    assert big["area_mm2"] > 200 and big["patches"] == 5 and big["small_arch_area_mm2"] == 0
+    # A narrow cone hanging from a ceiling starts in the air.
+    hanging = box(20, 20, 20) + at(box(20, 20, 3), 20, 0, 17) + at(b.Cone(0.5, 2, 8), 30, 10, 13)
+    assert facts(hanging)["small_arch_area_mm2"] == 0
+
+
+def test_estimate_follows_real_slices():
+    """Grams from Bambu Studio, PLA. The old estimate promised up to four times the real saving."""
+    from threedps.helpers import as_mesh, box, tray
+    from threedps.mesh import analyze_mesh
+    from threedps.rules import estimate_material
+
+    slices = {
+        "cube": (box(60, 60, 60), (46.3, 63.9, 101.8)),
+        "plate": (box(80, 80, 3), (14.9, 15.5, 17.1)),
+        "tray": (tray(80, 50, 30), (28.5, 28.5, 28.5)),
+    }
+    for name, (shape, grams) in slices.items():
+        facts = analyze_mesh(as_mesh(shape))
+        got = [
+            estimate_material(facts, "pla", nozzle_mm=0.4, perimeters=walls, infill_pct=infill)["part_g"]
+            for walls, infill in ((2, 10), (3, 15), (4, 30))
+        ]
+        assert got == pytest.approx(grams, rel=0.14), name
+
+
+def test_engraved_text_is_not_a_thin_wall(tmp_path):
+    """Found with a labelled lid: the gaps between 0.6 mm deep letters counted as thin walls."""
+    from threedps.brief import normalize_brief
+    from threedps.helpers import at, box, export_part
+    from threedps.verify import verify_model
+
+    text = (ROOT / "skills/make-stl/references/build123d-cookbook.md").read_text()
+    recipe = next(code for code in re.findall(r"```python\n(.*?)```", text, re.S) if "FontStyle" in code)
+    scope = {"box": box, "at": at}
+    exec(recipe, scope)
+    brief = normalize_brief({"material": "petg"})
+    for name in ("top", "front"):
+        part = export_part(scope[name], tmp_path / f"{name}.stl")
+        report = verify_model(part, brief, {}, out_dir=tmp_path / name, slice_enabled=False)
+        assert not [f["id"] for f in report["findings"] if f["severity"] == "error"], name
+    # A real wall that is too thin is still found, also when it stands next to text.
+    fin = export_part(scope["top"] + at(box(0.3, 30, 15), 2, 0, 5), tmp_path / "fin.stl")
+    report = verify_model(fin, brief, {}, out_dir=tmp_path / "fin", slice_enabled=False)
+    assert "WALL-001" in {f["id"] for f in report["findings"] if f["severity"] == "error"}

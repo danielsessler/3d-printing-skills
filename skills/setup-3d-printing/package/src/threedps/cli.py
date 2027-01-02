@@ -390,8 +390,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if is_new:
             save_brief(brief, out_dir / "brief.json")
         if several:
-            # The budget and the one coupon belong to the whole job, not to each piece.
-            brief = {**brief, "quantity": brief["quantity"] * copies[str(model)], **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "coupon_requested": brief["coupon_requested"] and index == 0}
+            # The budget, the fits and the one coupon belong to the whole job, not to each piece.
+            brief = {**brief, "quantity": brief["quantity"] * copies[str(model)], **dict.fromkeys(BUDGET_FIELDS), "size_mm": None, "clearances": brief["clearances"] if index == 0 else [], "coupon_requested": brief["coupon_requested"] and index == 0}
         try:
             reports.append(
                 verify_model(

@@ -59,7 +59,7 @@ Inside generated scripts the helper library is importable as `threedps.helpers` 
 
 ## 1. Intake — build a print brief
 
-Reuse anything the user already said, and look up sizes of known products yourself. For an unnamed product draw a typical one, say so, and ask for the model. Sketch the ideas in your **first reply** whenever you can, and ask your questions below the picture. Ask first only when you could not even sketch without the answer, such as what the part is for. With the ideas, ask only what decides between them or changes the overall size; leave everything else for the draft. Fill other gaps with defaults and list them in `brief.assumptions`.
+Reuse anything the user already said, and look up sizes of known products yourself. For an unnamed product draw a typical one, say so, and ask for the model. Sketch the ideas in your **first reply** whenever you can, and ask your questions below the picture. Ask first only when you could not even sketch without the answer, such as what the part is for. Find out **where it will stand or hang and from which side it is reached**: on a shelf, in a drawer, under a desk. With the ideas, ask only what decides between them or changes the overall size; leave everything else for the draft. Fill other gaps with defaults and list them in `brief.assumptions`.
 
 If exact sizes are missing, ask for a photo taken straight on with a ruler beside the object, which most people find easier than calipers. Ask for the outline too: "9 cm wide" can be round or square. Published sizes are outer sizes; the one that decides the fit, such as the thickness of a grip, usually has to be measured.
 
@@ -173,7 +173,7 @@ print(draw_draft(
 
 If the user asks for changes, update the draft and show it again. **Do not write the final `part.py` or `part.stl` until the user approves the draft.**
 
-**Answers that come with the OK** (a size, a material, "no side slots") go straight into the final build, without another round, as long as the look and the function stay. A material the user asks for is approved by asking; say what it changes, and refuse only what the checks fail.
+**Answers that come with the OK** (a size, a material, "no side slots") go straight into the final build, without another round, as long as the look and the function stay. A material the user asks for is approved by asking; say what it changes, and refuse only what the checks fail. But if the answer **breaks how it works** (an opening at the front, and now it goes into a drawer), stop and show a changed draft first.
 
 ## 5. Design the final part
 

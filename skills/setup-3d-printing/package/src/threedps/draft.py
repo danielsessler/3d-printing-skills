@@ -20,7 +20,7 @@ import numpy as np
 
 from .helpers import as_mesh
 from .preview import _basis
-from .timeline import _draw, _font, _plain
+from .timeline import _draw, _font, _lighter, _plain
 
 NOTICE = "DRAFT — NOT VERIFIED"
 FRONTS = ("-y", "+y", "-x", "+x")
@@ -72,27 +72,6 @@ class Mark:
     def label(self) -> str:
         length = float(np.linalg.norm(np.subtract(self.end, self.start)))
         return f"{length:.1f} mm {self.text}".strip() + (" (guess)" if self.guess else "")
-
-
-def _lighter(mesh, max_faces: int):
-    """Coarser copy with at most max_faces when possible, otherwise the best attempt."""
-    import manifold3d
-    import trimesh
-
-    if len(mesh.faces) <= min(max_faces, 3000) or not mesh.is_volume:
-        return mesh
-    solid = manifold3d.Manifold(
-        manifold3d.Mesh(np.asarray(mesh.vertices, dtype=np.float32), np.asarray(mesh.faces, dtype=np.uint32))
-    )
-    if solid.status() != manifold3d.Error.NoError:
-        return mesh
-    best = mesh
-    for tolerance in (0.02, 0.1, 0.3):
-        raw = solid.simplify(tolerance).to_mesh()
-        best = trimesh.Trimesh(np.asarray(raw.vert_properties)[:, :3], np.asarray(raw.tri_verts))
-        if len(best.faces) <= max_faces:
-            break
-    return best
 
 
 def _drawable(shape: Any):

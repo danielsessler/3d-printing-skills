@@ -141,6 +141,24 @@ def _holds_ceiling(triangle: np.ndarray, normal: np.ndarray, ceiling_z: float) -
     return abs(float(normal[2])) <= 0.5 and low < ceiling_z - 0.25 and high >= ceiling_z - 0.5
 
 
+def _spread_points(triangles: np.ndarray, areas: np.ndarray, count: int = 128) -> np.ndarray:
+    """Points spread evenly over flat triangles."""
+    rng = np.random.default_rng(0)
+    pick = rng.choice(len(triangles), size=count, p=areas / areas.sum())
+    u, v = rng.random((2, len(pick)))
+    flip = u + v > 1
+    u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
+    corner = triangles[pick]
+    return corner[:, 0] + u[:, None] * (corner[:, 1] - corner[:, 0]) + v[:, None] * (corner[:, 2] - corner[:, 0])
+
+
+def _distance_to_edges(points: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    start, run = edges[:, 0], edges[:, 1] - edges[:, 0]
+    t = ((points[:, None] - start[None]) * run[None]).sum(axis=2) / np.maximum((run**2).sum(axis=1), 1e-12)
+    nearest = start[None] + np.clip(t, 0, 1)[:, :, None] * run[None]
+    return np.linalg.norm(points[:, None] - nearest, axis=2).min(axis=1)
+
+
 def _bridge_span(triangles: np.ndarray, areas: np.ndarray, edges: np.ndarray, supported: np.ndarray) -> float | None:
     """Longest unsupported span of a flat ceiling, or None when part of it is a cantilever.
 
@@ -150,13 +168,7 @@ def _bridge_span(triangles: np.ndarray, areas: np.ndarray, edges: np.ndarray, su
     """
     if supported.sum() < 2 or areas.sum() <= 0:
         return None
-    rng = np.random.default_rng(0)
-    pick = rng.choice(len(triangles), size=128, p=areas / areas.sum())
-    u, v = rng.random((2, len(pick)))
-    flip = u + v > 1
-    u[flip], v[flip] = 1 - u[flip], 1 - v[flip]
-    corner = triangles[pick]
-    points = corner[:, 0] + u[:, None] * (corner[:, 1] - corner[:, 0]) + v[:, None] * (corner[:, 2] - corner[:, 0])
+    points = _spread_points(triangles, areas)
 
     # Straight across from the supports first, plus evenly spread directions.
     along = edges[supported][:, 1] - edges[supported][:, 0]
@@ -190,10 +202,7 @@ def _bridge_span(triangles: np.ndarray, areas: np.ndarray, edges: np.ndarray, su
     # Nor does the ragged open end of a narrow groove, which lies right beside its walls.
     if bridged.mean() < 0.6:
         return None
-    rest, a, run = points[~bridged], start[supported], step[supported]
-    t = ((rest[:, None] - a[None]) * run[None]).sum(axis=2) / np.maximum((run**2).sum(axis=1), 1e-12)
-    nearest = a[None] + np.clip(t, 0, 1)[:, :, None] * run[None]
-    close = np.linalg.norm(rest[:, None] - nearest, axis=2).min(axis=1) <= 1.5
+    close = _distance_to_edges(points[~bridged], edges[supported]) <= 1.5
     return float(best[bridged].max()) if close.all() else None
 
 
@@ -274,6 +283,56 @@ def _classify_bridges(mesh, verts: np.ndarray, normals: np.ndarray, faces: np.nd
     return bridge_faces, reports
 
 
+def flat_area(mesh) -> float:
+    """Area of faces that print as top or bottom layers rather than as walls."""
+    return float(mesh.area_faces[np.abs(mesh.face_normals[:, 2]) > 0.7].sum())
+
+
+# Tops of round holes up to about 6 mm and of small openings close without supports.
+_MAX_ARCH_MM = 4.0
+# A ledge of about two line widths, such as the top of an engraved letter, holds on to its wall.
+_MAX_LEDGE_MM = 0.8
+
+
+def _small_arches(mesh, verts: np.ndarray, over: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Patch number of every overhanging face, and which faces belong to a narrow arch or ledge.
+
+    An arch rises from printed material on both sides; a tip or a lip does not.
+    """
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    pairs, shared = mesh.face_adjacency, mesh.face_adjacency_edges
+    inside = over[pairs].all(axis=1)
+    links = pairs[inside]
+    graph = coo_matrix((np.ones(len(links)), (links[:, 0], links[:, 1])), shape=(len(over), len(over)))
+    patch = connected_components(graph, directed=False)[1]
+    arch = np.zeros(len(over), dtype=bool)
+    rim = np.where(over[pairs].sum(axis=1) == 1)[0]
+    mine = np.where(over[pairs[rim, 0]], pairs[rim, 0], pairs[rim, 1])
+    other = np.where(over[pairs[rim, 0]], pairs[rim, 1], pairs[rim, 0])
+    edge_z = verts[shared[rim]][:, :, 2]
+    held = verts[mesh.faces[other]][:, :, 2].min(axis=1) < edge_z.min(axis=1) - 0.02
+    order = np.argsort(patch[mine], kind="stable")
+    rim_patch = patch[mine][order]
+    faces_over = np.where(over)[0]
+    for number in np.unique(patch[faces_over]):
+        members = faces_over[patch[faces_over] == number]
+        low, high = np.searchsorted(rim_patch, [number, number + 1])
+        edges = order[low:high]
+        if len(edges) < 2 or not held[edges].any():
+            continue
+        triangles, sizes = verts[mesh.faces[members]][:, :, :2], np.asarray(mesh.area_faces[members])
+        borders = verts[shared[rim[edges]]][:, :, :2]
+        span = _bridge_span(triangles, sizes, borders, held[edges])
+        if span is None and sizes.sum() > 0:
+            ledge = _distance_to_edges(_spread_points(triangles, sizes), borders[held[edges]]).max() <= _MAX_LEDGE_MM
+            arch[members] = ledge
+        elif span is not None and span <= _MAX_ARCH_MM:
+            arch[members] = True
+    return patch, arch
+
+
 def _overhang_stats(mesh, verts: np.ndarray, limit_deg: float) -> dict[str, Any]:
     normals = mesh.face_normals
     faces = np.asarray(mesh.faces)
@@ -296,6 +355,13 @@ def _overhang_stats(mesh, verts: np.ndarray, limit_deg: float) -> dict[str, Any]
     else:
         over = over_all
         bridge_area = 0.0
+    arch_area, patches = 0.0, np.zeros(0)
+    if np.any(over):
+        patch, arch = _small_arches(mesh, verts, over)
+        arch_area = float(areas[arch].sum())
+        over = over & ~arch
+        patches = np.bincount(patch[over], weights=areas[over]) if np.any(over) else patches
+        patches = patches[patches > 0]
     support_area = float(areas[over].sum())
     projected = float((areas[over] * np.abs(normals[over, 2])).sum())
     if support_area > 0:
@@ -326,6 +392,9 @@ def _overhang_stats(mesh, verts: np.ndarray, limit_deg: float) -> dict[str, Any]
         "projected_area_mm2": round(projected, 2),
         "bridge_area_mm2": round(bridge_area, 2),
         "bridges": bridges,
+        "small_arch_area_mm2": round(arch_area, 2),
+        "patches": int(len(patches)),
+        "largest_patch_mm2": round(float(patches.max()), 1) if len(patches) else 0.0,
         "max_bridge_mm": 20.0,
         "worst_angle_deg": round(worst_angle, 1),
         "estimated_support_volume_mm3": round(support_volume, 1),
@@ -361,6 +430,27 @@ def _first_hits(mesh, origins: np.ndarray, directions: np.ndarray) -> tuple[np.n
         if not distance >= distances[ray]:
             distances[ray], normal_z[ray] = distance, mesh.face_normals[triangle, 2]
     return distances, normal_z
+
+
+# Engraved or raised text and patterns up to this depth are surface relief, not walls.
+_RELIEF_MM = 1.0
+
+
+def _relief_faces(mesh, verts: np.ndarray, upright: np.ndarray) -> np.ndarray:
+    """Upright faces that belong to a step of at most _RELIEF_MM, such as the sides of engraved letters."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    mask = np.zeros(len(mesh.faces), dtype=bool)
+    mask[upright] = True
+    links = mesh.face_adjacency[mask[mesh.face_adjacency].all(axis=1)]
+    graph = coo_matrix((np.ones(len(links)), (links[:, 0], links[:, 1])), shape=(len(mask), len(mask)))
+    group = connected_components(graph, directed=False)[1]
+    z = verts[mesh.faces][:, :, 2]
+    low, high = np.full(group.max() + 1, np.inf), np.full(group.max() + 1, -np.inf)
+    np.minimum.at(low, group, z.min(axis=1))
+    np.maximum.at(high, group, z.max(axis=1))
+    return mask & ((high - low)[group] <= _RELIEF_MM + 1e-6)
 
 
 def _thickness_stats(
@@ -447,6 +537,16 @@ def _thickness_stats(
                 }
             )
     sampled_areas = areas[candidates[valid]]
+    relief_area = 0.0
+    if not floors and thin_mask.any() and np.ptp(verts[:, 2]) > 2 * _RELIEF_MM:
+        upright = np.where(np.abs(normals[:, 2]) < 0.72)[0]
+        shallow = _relief_faces(mesh, verts, upright)[candidates[valid]] & thin_mask
+        relief_area = float(sampled_areas[shallow].sum())
+        # Shallow detail on a thick part is judged on its own; it does not make the walls thin.
+        if shallow.any() and relief_area < 0.3 * float(sampled_areas.sum()):
+            keep = ~shallow
+            spots = [s for s, hidden in zip(spots, shallow[np.argsort(np.where(thin_mask, values, np.inf))[:8]]) if not hidden]
+            values, thin_mask, sampled_areas = values[keep], thin_mask[keep], sampled_areas[keep]
     total_area = float(sampled_areas.sum())
     thin_area = float(sampled_areas[thin_mask].sum())
     return {
@@ -456,6 +556,7 @@ def _thickness_stats(
         "thin_fraction": round(float(thin_mask.sum() / len(values)), 4),
         "thin_area_fraction": round(thin_area / total_area, 4) if total_area > 0 else 0.0,
         "thin_area_mm2": round(thin_area, 2),
+        "thin_relief_mm2": round(relief_area, 2),
         "min_mm": round(float(np.min(values)), 3),
         "p5_mm": round(float(np.percentile(values, 5)), 3),
         "spots": spots,
@@ -631,6 +732,7 @@ def analyze_mesh(
         "bounds_mm": bounds,
         "volume_mm3": round(volume, 2),
         "surface_area_mm2": round(float(mesh.area), 2),
+        "flat_area_mm2": round(flat_area(mesh), 2),
         "bed_mm": [float(x) for x in bed],
         "fits_bed_current": fits_current,
         "fits_bed_if_xy_swapped": fits_rotated_xy,
